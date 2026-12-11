@@ -1,0 +1,14 @@
+{
+  "name": "rotahava-veri",
+  "private": true,
+  "type": "module",
+  "description": "RotaHava harita ızgaraları: Open-Meteo → RHG1 → GitHub Pages",
+  "license": "MIT",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "smoke": "node scripts/build.mjs --points 5",
+    "verify": "node scripts/verify.mjs dist/latest",
+    "test": "node --test test/reader.test.mjs"
+  }
+}

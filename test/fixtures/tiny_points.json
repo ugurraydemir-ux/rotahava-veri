@@ -1,0 +1,9 @@
+{
+ "note": "Test için 3×4 küçük ızgara (36–37 K, 26–27,5 D). Uygulama fixture'ı bundan üretilir.",
+ "grid": { "latMin": 36, "latMax": 37, "lonMin": 26, "lonMax": 27.5, "step": 0.5 },
+ "nlat": 3,
+ "nlon": 4,
+ "counts": { "total": 12, "sea": 5, "points": 10 },
+ "mask":  "110011000100",
+ "pmask": "111111101110"
+}

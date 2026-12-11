@@ -1,0 +1,38 @@
+Bu depo iki ayrı lisans altındadır.
+
+1) KOD (scripts/, test/, .github/): MIT Lisansı
+
+MIT License
+
+Copyright (c) 2026 RotaHava
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+2) VERİ (GitHub Pages'te yayınlanan latest/*.bin, *.bin.gz, manifest.json): CC BY 4.0
+
+Hava ve deniz verisi Open-Meteo.com'dan alınır ve Creative Commons Attribution 4.0
+International (CC BY 4.0) lisansıyla yeniden dağıtılır:
+https://creativecommons.org/licenses/by/4.0/
+
+Zorunlu atıf:
+  Open-Meteo.com (CC BY 4.0) · ECMWF, DWD, NOAA, Météo-France
+
+Değişiklik bildirimi: veriler 0,5° ızgaraya örneklenmiş, 3 saatlik adımlara indirilmiş
+(yağış 3 saatlik ortalama), Int16 olarak yuvarlanmış ve kara noktaları çıkarılmıştır.
+Veri "olduğu gibi" sunulur; seyir kararları için resmî bültenlerle birlikte kullanın.

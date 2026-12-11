@@ -1,0 +1,53 @@
+// Yayın öncesi denetim: manifest var mı, her dosya var mı, boyutu/sha256'sı tutuyor mu, RHG1 okunuyor mu.
+//   node scripts/verify.mjs dist/latest [--min-bytes 500000] [--require ecmwf,icon,gfs]
+// Hata → çıkış kodu 1 (iş başarısız olur, GitHub Pages'teki önceki yayın kalır).
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import zlib from 'node:zlib';
+import { readRhg1 } from './rhg1.mjs';
+
+const args = process.argv.slice(2);
+const dir = args.find((a) => !a.startsWith('--')) || 'dist/latest';
+const opt = (n, d) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : d; };
+const minBytes = +opt('--min-bytes', 500000);
+const required = opt('--require', 'ecmwf').split(',').filter(Boolean);
+const errors = [];
+const fail = (m) => errors.push(m);
+
+const mf = path.join(dir, 'manifest.json');
+if (!fs.existsSync(mf)) {
+  console.error(`HATA: ${mf} yok`);
+  process.exit(1);
+}
+const man = JSON.parse(fs.readFileSync(mf, 'utf8'));
+if (man.format !== 'RHG1' || !man.format_version) fail('manifest biçim alanları eksik');
+if (!man.attribution?.includes('Open-Meteo')) fail('manifest atıf (attribution) eksik');
+for (const id of required) if (!man.models?.[id]) fail(`manifestte ${id} yok`);
+for (const [id, e] of Object.entries(man.models || {})) {
+  const f = path.join(dir, e.file);
+  if (!fs.existsSync(f)) { fail(`${id}: ${e.file} yok`); continue; }
+  const b = fs.readFileSync(f);
+  if (b.length < minBytes) fail(`${id}: ${b.length} B < ${minBytes} B (çok küçük)`);
+  if (b.length !== e.size) fail(`${id}: boyut ${b.length} ≠ manifest ${e.size}`);
+  if (crypto.createHash('sha256').update(b).digest('hex') !== e.sha256) fail(`${id}: sha256 tutmuyor`);
+  for (const k of ['run_time', 'generated_at', 'horizon_hours', 'step_hours', 'attribution', 'format_version']) if (!(k in e)) fail(`${id}: manifestte ${k} yok`);
+  try {
+    const r = readRhg1(b);
+    if (r.h.nt < 8) fail(`${id}: yalnız ${r.h.nt} adım`);
+    if (r.h.nt !== e.steps) fail(`${id}: adım sayısı manifestle tutmuyor`);
+    console.log(`${id}: ${b.length} B, ${r.h.nt} adım × ${r.h.stepHours} sa, nokta ${r.h.npts}, deniz ${r.h.ns}, run ${e.run_time}`);
+  } catch (err) {
+    fail(`${id}: RHG1 okunamadı: ${err.message}`);
+  }
+  if (e.gz) {
+    const gf = path.join(dir, e.gz.file);
+    if (!fs.existsSync(gf)) fail(`${id}: ${e.gz.file} yok`);
+    else if (!zlib.gunzipSync(fs.readFileSync(gf)).equals(b)) fail(`${id}: gz içeriği .bin ile aynı değil`);
+  }
+}
+if (errors.length) {
+  for (const e of errors) console.error('HATA:', e);
+  process.exit(1);
+}
+console.log('denetim tamam');

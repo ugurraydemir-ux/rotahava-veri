@@ -1,0 +1,12 @@
+# Üretilen veri (GitHub Pages'e Actions yükler, depoya işlenmez)
+dist/
+*.tmp
+.tmp-*/
+
+# Yerel
+node_modules/
+.env
+.env.*
+*.log
+.DS_Store
+Thumbs.db

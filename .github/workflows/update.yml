@@ -1,0 +1,126 @@
+# RotaHava veri hattı: her gün Open-Meteo'dan 3 model + marine çekilir, GitHub Pages'e yayınlanır.
+# Yayın adresi: https://<kullanıcı>.github.io/rotahava-veri/latest/manifest.json
+name: Veri güncelle
+
+on:
+  schedule:
+    # 06:30 UTC: 00Z ICON-EU/GFS hazır; ECMWF en son (~60. dk, ~07:30 UTC) çekilir.
+    - cron: '30 6 * * *'
+  workflow_dispatch:
+    inputs:
+      points:
+        description: 'Deneme: yalnız N nokta çek (boş = tam çalıştırma). Deneme sonucu YAYINLANMAZ.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write   # veri-gunlugu dalına manifest işlemek (60 gün hareketsizlik koruması)
+  pages: write      # GitHub Pages yayını
+  id-token: write   # deploy-pages için OIDC
+  actions: write    # zamanlanmış işi yeniden etkinleştirme (keepalive)
+
+# Aynı anda tek çalıştırma; süren yayın iptal edilmez.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Kota beklemeleriyle tam çalıştırma ~70 dk; 429 geri çekilmeleri için pay. GitHub iş sınırı 6 sa (360 dk).
+    timeout-minutes: 180
+    outputs:
+      publish: ${{ steps.mode.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Çevrimdışı testler (sahte veri, API çağrısı yok)
+        run: node --test test/reader.test.mjs
+
+      - name: Çalıştırma kipi
+        id: mode
+        env:
+          POINTS: ${{ inputs.points }}
+        run: |
+          if [ -z "$POINTS" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"; echo "ARGS=" >> "$GITHUB_ENV"
+          elif [[ "$POINTS" =~ ^[0-9]+$ ]] && [ "$POINTS" -le 100 ]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"; echo "ARGS=--points $POINTS" >> "$GITHUB_ENV"
+          else
+            echo "points 0-100 arası tam sayı olmalı"; exit 1
+          fi
+
+      - name: Veriyi üret (Open-Meteo)
+        env:
+          OPEN_METEO_API_KEY: ${{ secrets.OPEN_METEO_API_KEY }}
+          PREV_BASE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/latest/
+        run: node scripts/build.mjs $ARGS
+
+      - name: Çıktıyı denetle (manifest var mı, dosyalar yeterince büyük mü)
+        run: |
+          test -f dist/latest/manifest.json || { echo "manifest.json yok"; exit 1; }
+          node scripts/verify.mjs dist/latest --min-bytes 500000 --require ecmwf
+
+      - name: Deneme çıktısını sakla (yayınlanmaz)
+        if: steps.mode.outputs.publish != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: deneme-dist
+          path: dist/
+          retention-days: 3
+
+      - name: Pages yapılandır
+        if: steps.mode.outputs.publish == 'true'
+        uses: actions/configure-pages@v5
+
+      - name: Pages paketini yükle
+        if: steps.mode.outputs.publish == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: GitHub Pages'e yayınla
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  # GitHub, 60 gün hareketsiz herkese açık depolarda zamanlanmış işleri kapatır.
+  # Önlem 1: her başarılı yayında manifest 'veri-gunlugu' dalına işlenir (depo hareketi + çalıştırma geçmişi).
+  # Önlem 2: iş akışı API ile yeniden etkinleştirilir (zaten açıksa etkisiz).
+  keepalive:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Manifesti veri-gunlugu dalına işle
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MANIFEST_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/latest/manifest.json
+        run: |
+          set -e
+          REMOTE="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git clone -q --depth 1 --branch veri-gunlugu "$REMOTE" vg 2>/dev/null; then cd vg; else
+            mkdir vg && cd vg && git init -q -b veri-gunlugu && git remote add origin "$REMOTE"; fi
+          curl -fsSL --retry 5 --retry-delay 20 "$MANIFEST_URL" -o manifest.json
+          git add manifest.json
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "veri: $(date -u +%Y-%m-%dT%H:%MZ)" || echo "değişiklik yok"
+          git push -q origin veri-gunlugu
+
+      - name: Zamanlanmış işi etkin tut
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/update.yml/enable"
