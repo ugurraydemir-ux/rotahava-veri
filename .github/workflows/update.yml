@@ -4,7 +4,7 @@ name: Veri güncelle
 
 on:
   schedule:
-    # 06:30 UTC: 00Z ICON-EU/GFS hazır; ECMWF en son (~60. dk, ~07:30 UTC) çekilir.
+    # 06:30 UTC. Sıra: marine → ECMWF → ICON-EU → GFS (bkz. scripts/build.mjs).
     - cron: '30 6 * * *'
   workflow_dispatch:
     inputs:
@@ -27,7 +27,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # Kota beklemeleriyle tam çalıştırma ~70 dk; 429 geri çekilmeleri için pay. GitHub iş sınırı 6 sa (360 dk).
+    # Tam çalıştırma ~70 dk (saatlik sınır beklemesi dahil). Betik 165. dakikada yeni istek atmayı bırakır,
+    # bitenleri yayınlar (kalanlar önceki yayından). GitHub iş sınırı 6 sa (360 dk).
     timeout-minutes: 180
     outputs:
       publish: ${{ steps.mode.outputs.publish }}
@@ -57,13 +58,14 @@ jobs:
       - name: Veriyi üret (Open-Meteo)
         env:
           OPEN_METEO_API_KEY: ${{ secrets.OPEN_METEO_API_KEY }}
+          RUN_DEADLINE_MIN: '165'
           PREV_BASE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/latest/
         run: node scripts/build.mjs $ARGS
 
       - name: Çıktıyı denetle (manifest var mı, dosyalar yeterince büyük mü)
         run: |
           test -f dist/latest/manifest.json || { echo "manifest.json yok"; exit 1; }
-          node scripts/verify.mjs dist/latest --min-bytes 500000 --require ecmwf
+          node scripts/verify.mjs dist/latest --min-bytes 500000
 
       - name: Deneme çıktısını sakla (yayınlanmaz)
         if: steps.mode.outputs.publish != 'true'

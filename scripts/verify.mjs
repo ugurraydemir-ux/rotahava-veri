@@ -1,5 +1,7 @@
 // Yayın öncesi denetim: manifest var mı, her dosya var mı, boyutu/sha256'sı tutuyor mu, RHG1 okunuyor mu.
 //   node scripts/verify.mjs dist/latest [--min-bytes 500000] [--require ecmwf,icon,gfs]
+// Kural: en az bir model "yeni" olmalı; "önceki" modellerin dosyası da denetlenir; "yok" atlanır.
+// --require verilirse o modeller "yeni" ya da "önceki" olmalı.
 // Hata → çıkış kodu 1 (iş başarısız olur, GitHub Pages'teki önceki yayın kalır).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,7 +13,7 @@ const args = process.argv.slice(2);
 const dir = args.find((a) => !a.startsWith('--')) || 'dist/latest';
 const opt = (n, d) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : d; };
 const minBytes = +opt('--min-bytes', 500000);
-const required = opt('--require', 'ecmwf').split(',').filter(Boolean);
+const required = opt('--require', '').split(',').filter(Boolean);
 const errors = [];
 const fail = (m) => errors.push(m);
 
@@ -23,8 +25,13 @@ if (!fs.existsSync(mf)) {
 const man = JSON.parse(fs.readFileSync(mf, 'utf8'));
 if (man.format !== 'RHG1' || !man.format_version) fail('manifest biçim alanları eksik');
 if (!man.attribution?.includes('Open-Meteo')) fail('manifest atıf (attribution) eksik');
-for (const id of required) if (!man.models?.[id]) fail(`manifestte ${id} yok`);
-for (const [id, e] of Object.entries(man.models || {})) {
+const STATUSES = ['yeni', 'önceki', 'yok'];
+const models = Object.entries(man.models || {});
+for (const [id, e] of models) if (!STATUSES.includes(e.status)) fail(`${id}: geçersiz durum ${e.status}`);
+if (!models.some(([, e]) => e.status === 'yeni')) fail('hiç "yeni" model yok');
+for (const id of required) if (!man.models?.[id] || man.models[id].status === 'yok') fail(`manifestte ${id} yok`);
+for (const [id, e] of models) {
+  if (e.status === 'yok') { console.log(`${id}: yok (${e.reason ?? '?'})`); continue; }
   const f = path.join(dir, e.file);
   if (!fs.existsSync(f)) { fail(`${id}: ${e.file} yok`); continue; }
   const b = fs.readFileSync(f);
@@ -36,7 +43,7 @@ for (const [id, e] of Object.entries(man.models || {})) {
     const r = readRhg1(b);
     if (r.h.nt < 8) fail(`${id}: yalnız ${r.h.nt} adım`);
     if (r.h.nt !== e.steps) fail(`${id}: adım sayısı manifestle tutmuyor`);
-    console.log(`${id}: ${b.length} B, ${r.h.nt} adım × ${r.h.stepHours} sa, nokta ${r.h.npts}, deniz ${r.h.ns}, run ${e.run_time}`);
+    console.log(`${id} [${e.status}]: ${b.length} B, ${r.h.nt} adım × ${r.h.stepHours} sa, nokta ${r.h.npts}, deniz ${r.h.ns}, run ${e.run_time}`);
   } catch (err) {
     fail(`${id}: RHG1 okunamadı: ${err.message}`);
   }

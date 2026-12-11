@@ -3,20 +3,25 @@
 // Node 20+, npm bağımlılığı yok (yerleşik fetch, zlib, crypto).
 //
 // Kullanım:
-//   node scripts/build.mjs                    tam çalıştırma (config/points.json, 3 model + marine)
+//   node scripts/build.mjs                    tam çalıştırma (config/points.json, marine + 3 model)
 //   node scripts/build.mjs --points 5         duman testi: yalnız 5 nokta (≤ 20 çağrı)
-//   node scripts/build.mjs --mock             ağsız sahte veri (testler için)
+//   node scripts/build.mjs --mock             ağsız sahte veri (testler için, sanal saat)
 // Seçenekler: --out <klasör> (dist) · --points-file <json> · --start 2026-12-11T00:00Z · --models ecmwf,icon
+//
+// Sıra: marine → ECMWF → ICON-EU → GFS. Biten her model hemen yayına hazırdır. Bütçe, süre ya da
+// ağ sorunu yüzünden yetişmeyen model, önceki yayından (PREV_BASE_URL) aynen kopyalanır.
+// manifest.json'da her model için `status`: "yeni" (bu çalıştırma) | "önceki" (önceki yayın) | "yok".
+// En az bir model "yeni" ise yayın yapılır ve çıkış kodu 0'dır.
 //
 // Ortam değişkenleri:
 //   OPEN_METEO_API_KEY  doluysa customer-api.open-meteo.com + &apikey= (ücretli plan, kod değişmeden).
-//   PREV_BASE_URL       önceki yayın (ör. https://<kullanıcı>.github.io/rotahava-veri/latest/); atlanan
-//                       model (GFS gün aşırı kuralı) buradan aynen kopyalanır.
-//   DAILY_BUDGET (9500) HOUR_CAP (4500) MINUTE_CAP (550) CHUNK (500)  – kota ayarları (çağrı = nokta).
-//   GFS_ALTERNATE       auto (varsayılan: bütçe aşılırsa tek günlerde GFS atlanır) | always | never
+//   PREV_BASE_URL       önceki yayın, ör. https://ugurraydemir-ux.github.io/rotahava-veri/latest/
+//   DAILY_BUDGET (9800) HOUR_CAP (4800) MINUTE_CAP (550) CHUNK (250)  – kota (çağrı = konum).
+//   RUN_DEADLINE_MIN (165) bu süreden sonra yeni istek atılmaz, bitenler yayınlanır.
+//   GFS_ALTERNATE       auto (bütçe yetmezse tek günlerde GFS atlanır) | always | never
 //
-// Çıkış kodları: 0 tamam · 1 beklenmeyen hata · 2 API hatası · 3 Open-Meteo günlük sınırı (429 Daily)
-//                4 kendi günlük bütçemiz aşılacaktı. 0 dışındaki her durumda dist/latest DEĞİŞMEZ.
+// Çıkış kodları: 0 tamam (kısmi olabilir) · 1 beklenmeyen hata · 2 API hatası · 3 Open-Meteo günlük
+// sınırı · 4 bütçe · 5 süre. 0 dışındaki durumlarda dist/latest DEĞİŞMEZ (hiç yeni model yoksa).
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -28,12 +33,14 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const ATTRIBUTION = 'Open-Meteo.com (CC BY 4.0) · ECMWF, DWD, NOAA, Météo-France';
 export const FORMAT_VERSION = 2;
 const STEP_H = 3, STEPS = 40; // 5 gün, 3 saatlik
+const NET_TRIES = 3; // ağ hatası / 5xx: en çok 3 deneme, üstel geri çekilme (30 sn, 60 sn)
+const FETCH_TIMEOUT_MS = 180e3;
 
+// Öncelik sırası: ECMWF varsayılan model, önce o çekilir.
 const MODELS = [
-  // Çekim sırası: ECMWF en sona (00Z ECMWF Open-Meteo’da ~07:00–07:30 UTC’de hazır; iş 06:30’da başlar, ECMWF ~60. dakikada çekilir).
+  { id: 'ecmwf', api: 'ecmwf_ifs025', meta: 'ecmwf_ifs025', name: 'ECMWF IFS 0,25°', windModel: 'ECMWF IFS 0,25°', resolution: '0,25° (~25 km)' },
   { id: 'icon', api: 'icon_eu', meta: 'dwd_icon_eu', name: 'ICON-EU (DWD)', windModel: 'ICON-EU 7 km', resolution: '7 km (0,0625°)' },
   { id: 'gfs', api: 'gfs_global', meta: 'ncep_gfs025', name: 'GFS (NOAA NCEP)', windModel: 'GFS 0,25°', resolution: '0,25° (~27 km)' },
-  { id: 'ecmwf', api: 'ecmwf_ifs025', meta: 'ecmwf_ifs025', name: 'ECMWF IFS 0,25°', windModel: 'ECMWF IFS 0,25°', resolution: '0,25° (~25 km)' },
 ];
 // [anahtar, Open-Meteo değişkeni, ölçek]
 const ATM = [['ws', 'wind_speed_10m', 10], ['wd', 'wind_direction_10m', 1], ['wg', 'wind_gusts_10m', 10], ['ta', 'temperature_2m', 10], ['pr', 'precipitation', 10]];
@@ -43,6 +50,8 @@ const SEA = [['wh', 'wave_height', 100], ['wd2', 'wave_direction', 1], ['wp', 'w
 class FatalError extends Error { code = 2; }
 class DailyLimitError extends Error { code = 3; }
 class BudgetError extends Error { code = 4; }
+class DeadlineError extends Error { code = 5; }
+const STOPS = [DailyLimitError, BudgetError, DeadlineError]; // bunlardan sonra yeni model başlatılmaz
 
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const iso = (t) => new Date(t * 1000).toISOString().slice(0, 16);
@@ -76,34 +85,48 @@ function config(env) {
     key,
     fcUrl: key ? 'https://customer-api.open-meteo.com/v1/forecast' : 'https://api.open-meteo.com/v1/forecast',
     maUrl: key ? 'https://customer-marine-api.open-meteo.com/v1/marine' : 'https://marine-api.open-meteo.com/v1/marine',
-    day: num(env.DAILY_BUDGET, key ? 1e9 : 9500),
-    hour: num(env.HOUR_CAP, key ? 1e9 : 4500),
+    day: num(env.DAILY_BUDGET, key ? 1e9 : 9800),
+    hour: num(env.HOUR_CAP, key ? 1e9 : 4800),
     minute: num(env.MINUTE_CAP, key ? 1e9 : 550),
-    chunk: num(env.CHUNK, 500),
+    chunk: num(env.CHUNK, 250),
+    deadlineMin: num(env.RUN_DEADLINE_MIN, 165),
     gfsAlternate: env.GFS_ALTERNATE || 'auto',
     prevBase: (env.PREV_BASE_URL || '').trim(),
   };
 }
 
-// --- Kota: kayan pencereler (dakika / saat) + çalıştırma bütçesi ---
+// --- Kota (kayan dakika/saat pencereleri) + çalıştırma bütçesi + süre sınırı ---
+// Muhasebe: gönderilen her istek konum sayısı kadar sayılır (ağ hatası dahil: sunucu işlemiş olabilir);
+// 429 yanıtı Open-Meteo'da reddedildiği için geri alınır.
 class Throttle {
-  constructor(cfg, sleep, now = Date.now) { Object.assign(this, { cfg, sleep, now }); this.log = []; this.used = 0; }
+  constructor(ctx) { this.ctx = ctx; this.log = []; this.used = 0; }
   async take(n) {
-    if (this.used + n > this.cfg.day) throw new BudgetError(`günlük bütçe aşılacaktı: ${this.used} + ${n} > ${this.cfg.day}`);
+    const { cfg } = this.ctx;
+    if (this.used + n > cfg.day) throw new BudgetError(`günlük bütçe aşılacaktı: ${this.used} + ${n} > ${cfg.day}`);
     for (;;) {
-      const t = this.now();
+      const t = this.ctx.now();
       this.log = this.log.filter((e) => t - e.t < 3600e3);
       const inMin = this.log.filter((e) => t - e.t < 60e3);
       const m = inMin.reduce((s, e) => s + e.n, 0), h = this.log.reduce((s, e) => s + e.n, 0);
       let wait = 0;
-      if (m > 0 && m + n > this.cfg.minute) wait = Math.max(wait, inMin[0].t + 60e3 - t + 2000);
-      if (h > 0 && h + n > this.cfg.hour) wait = Math.max(wait, this.log[0].t + 3600e3 - t + 2000);
+      if (m > 0 && m + n > cfg.minute) wait = Math.max(wait, inMin[0].t + 60e3 - t + 2000);
+      if (h > 0 && h + n > cfg.hour) {
+        // Yeterince eski kayıt düşene kadar bekle.
+        let free = h + n - cfg.hour, i = 0;
+        while (free > 0 && i < this.log.length) free -= this.log[i++].n;
+        wait = Math.max(wait, this.log[i - 1].t + 3600e3 - t + 2000);
+      }
       if (wait <= 0) break;
       log(`kota bekleme ${Math.ceil(wait / 1000)} sn (son dk ${m}, son saat ${h}, istek ${n})`);
-      await this.sleep(Math.min(wait, 300e3));
+      await this.ctx.wait(wait);
     }
-    this.log.push({ t: this.now(), n });
+    this.log.push({ t: this.ctx.now(), n });
     this.used += n;
+  }
+  refund(n) {
+    this.used -= n;
+    const e = this.log.at(-1);
+    if (e) e.n = Math.max(0, e.n - n);
   }
 }
 
@@ -117,17 +140,19 @@ async function post(ctx, url, pts, params) {
     longitude: pts.map((p) => p[1].toFixed(2)).join(','),
     ...params,
     ...(ctx.cfg.key ? { apikey: ctx.cfg.key } : {}),
-  });
-  for (let attempt = 1; ; attempt++) {
+  }).toString();
+  let netTries = 0, rateTries = 0;
+  for (;;) {
     await ctx.throttle.take(pts.length);
     let r, txt;
     try {
-      r = await ctx.fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(180e3) });
+      r = await ctx.fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
       txt = await r.text();
     } catch (e) {
-      if (attempt >= 5) throw new FatalError(`ağ hatası: ${e.message}`);
-      log(`ağ hatası (${e.message}), ${30 * attempt} sn sonra yeniden`);
-      await ctx.sleep(30e3 * attempt);
+      if (++netTries >= NET_TRIES) throw new FatalError(`ağ hatası ${NET_TRIES} kez: ${e.message}`);
+      const wait = 30e3 * 2 ** (netTries - 1);
+      log(`ağ hatası (${e.message}), ${wait / 1000} sn sonra yeniden (${netTries}/${NET_TRIES})`);
+      await ctx.wait(wait);
       continue;
     }
     if (r.ok) {
@@ -137,16 +162,18 @@ async function post(ctx, url, pts, params) {
     }
     const reason = reasonOf(txt);
     if (r.status === 429) {
+      ctx.throttle.refund(pts.length);
       if (/daily/i.test(reason)) throw new DailyLimitError(`Open-Meteo günlük sınırı: ${reason}`);
-      if (attempt >= 8) throw new FatalError(`429 sürüyor: ${reason}`);
-      const wait = /hour/i.test(reason) ? 600e3 : 65e3 * Math.min(attempt, 3);
+      if (++rateTries >= 8) throw new FatalError(`429 sürüyor: ${reason}`);
+      const wait = /hour/i.test(reason) ? 600e3 : 65e3 * Math.min(rateTries, 3);
       log(`429 (${reason}), ${wait / 1000} sn bekleniyor`);
-      await ctx.sleep(wait);
+      await ctx.wait(wait);
       continue;
     }
-    if (r.status >= 500 && attempt < 5) {
-      log(`HTTP ${r.status}, ${30 * attempt} sn sonra yeniden`);
-      await ctx.sleep(30e3 * attempt);
+    if (r.status >= 500 && ++netTries < NET_TRIES) {
+      const wait = 30e3 * 2 ** (netTries - 1);
+      log(`HTTP ${r.status}, ${wait / 1000} sn sonra yeniden (${netTries}/${NET_TRIES})`);
+      await ctx.wait(wait);
       continue;
     }
     throw new FatalError(`HTTP ${r.status}: ${reason}`);
@@ -156,6 +183,7 @@ async function post(ctx, url, pts, params) {
 async function fetchAll(ctx, url, pts, params, label) {
   const out = [];
   for (let k = 0; k < pts.length; k += ctx.cfg.chunk) {
+    if (ctx.now() > ctx.deadline) throw new DeadlineError(`süre sınırı (${ctx.cfg.deadlineMin} dk) doldu`);
     const part = pts.slice(k, k + ctx.cfg.chunk);
     out.push(...(await post(ctx, url, part, params)));
     log(`${label}: ${Math.min(k + part.length, pts.length)}/${pts.length} nokta (toplam çağrı ${ctx.throttle.used})`);
@@ -209,14 +237,28 @@ function loadPoints(file, nDry) {
 }
 
 // --- Sahte API (ağsız test) ---
-function mockFetch(P) {
+// MOCK_FAIL_EVERY=n   her n. POST'ta "fetch failed" (ağ kopması benzetimi)
+// MOCK_FAIL_MODEL=id  o modelin tüm istekleri ağ hatası verir
+// MOCK_PREV_DIR=dir   PREV_BASE_URL altındaki dosyalar bu klasörden okunur (önceki yayın benzetimi)
+function mockFetch(P, cfg, env) {
   const seaSet = new Set(P.sea);
   const key = (la, lo) => Math.round((la - P.G.latMin) / P.G.step) * P.nlon + Math.round((lo - P.G.lonMin) / P.G.step);
+  const failEvery = +env.MOCK_FAIL_EVERY || 0, failModel = env.MOCK_FAIL_MODEL || '', prevDir = env.MOCK_PREV_DIR || '';
+  let posts = 0;
   return async (url, opts = {}) => {
+    if (cfg.prevBase && url.startsWith(cfg.prevBase)) {
+      const f = path.join(prevDir, url.slice(cfg.prevBase.length));
+      if (!prevDir || !fs.existsSync(f)) return new Response('yok', { status: 404 });
+      return new Response(fs.readFileSync(f));
+    }
     if (url.includes('/static/meta.json')) {
       return new Response(JSON.stringify({ last_run_initialisation_time: 1796947200, last_run_availability_time: 1796961600 }));
     }
     const b = new URLSearchParams(opts.body);
+    posts++;
+    if ((failEvery && posts % failEvery === 0) || (failModel && b.get('models') === MODELS.find((m) => m.id === failModel)?.api)) {
+      throw new TypeError('fetch failed');
+    }
     const lats = b.get('latitude').split(',').map(Number), lons = b.get('longitude').split(',').map(Number);
     const t0 = Date.parse(b.get('start_hour') + 'Z') / 1000, t1 = Date.parse(b.get('end_hour') + 'Z') / 1000;
     const time = [];
@@ -241,18 +283,21 @@ function mockFetch(P) {
   };
 }
 
-// --- Önceki yayından kopya (atlanan model) ---
+// --- Önceki yayından kopya (yetişmeyen / atlanan model) ---
 async function reusePrevious(ctx, id) {
-  const base = ctx.cfg.prevBase.endsWith('/') ? ctx.cfg.prevBase : ctx.cfg.prevBase + '/';
   if (!ctx.cfg.prevBase) return null;
+  const base = ctx.cfg.prevBase.endsWith('/') ? ctx.cfg.prevBase : ctx.cfg.prevBase + '/';
   try {
-    const man = await (await ctx.fetch(base + 'manifest.json', { signal: AbortSignal.timeout(60e3) })).json();
-    const e = man.models?.[id];
-    if (!e) return null;
-    const bin = Buffer.from(await (await ctx.fetch(base + e.file, { signal: AbortSignal.timeout(120e3) })).arrayBuffer());
+    const mr = await ctx.fetch(base + 'manifest.json', { signal: AbortSignal.timeout(60e3) });
+    if (!mr.ok) return null;
+    const e = (await mr.json()).models?.[id];
+    if (!e || e.status === 'yok' || !e.file) return null;
+    const br = await ctx.fetch(base + e.file, { signal: AbortSignal.timeout(120e3) });
+    if (!br.ok) return null;
+    const bin = Buffer.from(await br.arrayBuffer());
     if (sha256(bin) !== e.sha256) return null;
     readRhg1(bin);
-    return { entry: { ...e, reused_from_previous: true }, bin };
+    return { entry: e, bin };
   } catch (err) {
     log(`önceki ${id} alınamadı: ${err.message}`);
     return null;
@@ -280,19 +325,22 @@ function writeAtomic(outDir, files) {
 }
 
 export async function run(opts, env = process.env, deps = {}) {
-
   const cfg = config(env);
   const P = loadPoints(opts.pointsFile, opts.points);
-  const ctx = {
-    cfg,
-    fetch: deps.fetch || (opts.mock ? mockFetch(P) : fetch),
-  };
-  // Sahte kipte sanal saat: beklemeler anında geçer, süre hesabı yine gerçekçi kalır (beklenen çalışma süresi).
+  const ctx = { cfg };
+  // Sahte kipte sanal saat: beklemeler anında geçer, süre hesabı yine gerçekçidir.
   let vt = Date.now();
   ctx.now = deps.now || (opts.mock ? () => vt : Date.now);
-  ctx.sleep = deps.sleep || (opts.mock ? async (ms) => { vt += ms; } : (ms) => new Promise((r) => setTimeout(r, ms)));
-  ctx.throttle = new Throttle(cfg, ctx.sleep, ctx.now);
+  const sleep = deps.sleep || (opts.mock ? async (ms) => { vt += ms; } : (ms) => new Promise((r) => setTimeout(r, ms)));
+  ctx.fetch = deps.fetch || (opts.mock ? mockFetch(P, cfg, env) : fetch);
   const started = ctx.now();
+  ctx.deadline = started + cfg.deadlineMin * 60e3;
+  // Süre sınırını aşacak bekleme yapılmaz: hemen durulur, bitenler yayınlanır.
+  ctx.wait = async (ms) => {
+    if (ctx.now() + ms > ctx.deadline) throw new DeadlineError(`süre sınırı (${cfg.deadlineMin} dk): ${Math.ceil(ms / 1000)} sn bekleme sığmıyor`);
+    await sleep(ms);
+  };
+  ctx.throttle = new Throttle(ctx);
 
   const t0 = opts.start ? Math.floor(Date.parse(opts.start) / 1000) : Math.floor(Date.now() / 86400e3) * 86400; // bugünün 00Z'si
   if (!Number.isFinite(t0)) throw new Error('--start okunamadı');
@@ -300,22 +348,21 @@ export async function run(opts, env = process.env, deps = {}) {
   const tLast = times[STEPS - 1];
 
   // Plan ve bütçe
-  let models = MODELS.filter((m) => opts.models.includes(m.id));
+  const wanted = MODELS.filter((m) => opts.models.includes(m.id));
+  let models = wanted.slice();
   const plan = () => models.length * P.pts.length + P.sea.length;
   const dayOdd = Math.floor(t0 / 86400) % 2 === 1;
-  let skipped = [];
   if (cfg.gfsAlternate === 'always' || (cfg.gfsAlternate === 'auto' && plan() > cfg.day)) {
     if (dayOdd && models.some((m) => m.id === 'gfs')) {
-      skipped = ['gfs'];
       models = models.filter((m) => m.id !== 'gfs');
       log('GFS bugün atlanıyor (gün aşırı kuralı), önceki yayın kopyalanacak');
     }
   }
-  log(`noktalar: atmosfer ${P.pts.length}, deniz ${P.sea.length} / ${P.np}; modeller ${models.map((m) => m.id).join(',')}; ` +
-    `planlanan çağrı ${plan()} (bütçe ${cfg.day}); saatler ${iso(times[0])} – ${iso(tLast)} UTC; ${cfg.key ? 'API anahtarı (customer-api)' : 'ücretsiz API'}`);
-  if (plan() > cfg.day) throw new BudgetError(`planlanan ${plan()} çağrı günlük bütçeyi (${cfg.day}) aşıyor`);
+  log(`noktalar: atmosfer ${P.pts.length}, deniz ${P.sea.length} / ${P.np}; sıra marine → ${models.map((m) => m.id).join(' → ')}; ` +
+    `planlanan çağrı ${plan()} (bütçe ${cfg.day}, saatlik ${cfg.hour}, istek başına ${cfg.chunk}); süre sınırı ${cfg.deadlineMin} dk; ` +
+    `saatler ${iso(times[0])} – ${iso(tLast)} UTC; ${cfg.key ? 'API anahtarı (customer-api)' : 'ücretsiz API'}`);
 
-  // 1) Marine (modelden bağımsız, bir kez)
+  // 1) Marine (modelden bağımsız, bir kez). Olmadan hiçbir model dosyası kurulamaz.
   const maRaw = await fetchAll(ctx, cfg.maUrl, P.sea.map(P.latlon), {
     hourly: SEA.map((s) => s[1]).join(','), timeformat: 'unixtime', timezone: 'GMT', start_hour: iso(times[0]), end_hour: iso(tLast) }, 'marine');
   const seaVals = new Map(); // k → { key: [STEPS] }
@@ -328,9 +375,7 @@ export async function run(opts, env = process.env, deps = {}) {
   const maskStr = (() => { const m = new Uint8Array(P.np); for (const k of seaOut) m[k] = 1; return Array.from(m).join(''); })();
   const pmaskStr = (() => { const m = new Uint8Array(P.np); for (const k of P.pts) m[k] = 1; return Array.from(m).join(''); })();
 
-  // 2) Modeller
-  const files = {}, manifestModels = {};
-  for (const m of models) {
+  async function buildModel(m) {
     const meta = await runMeta(ctx, m);
     const fcRaw = await fetchAll(ctx, cfg.fcUrl, P.pts.map(P.latlon), {
       hourly: ATM.map((a) => a[1]).join(','), models: m.api, wind_speed_unit: 'kn', cell_selection: 'sea',
@@ -369,27 +414,72 @@ export async function run(opts, env = process.env, deps = {}) {
     };
     const bin = encodeRhg1(header, blocks);
     readRhg1(bin); // kendi okuyucumuzla doğrula
-    const gz = zlib.gzipSync(bin, { level: 9 });
-    files[`${m.id}.bin`] = bin;
-    files[`${m.id}.bin.gz`] = gz;
-    manifestModels[m.id] = {
-      file: `${m.id}.bin`, size: bin.length, sha256: sha256(bin), gz: { file: `${m.id}.bin.gz`, size: gz.length, sha256: sha256(gz) },
-      api_model: m.api, name: m.name, run_time: meta.runInit ?? null, run_available: meta.runAvailable ?? null,
-      generated_at: new Date().toISOString(), start: new Date(times[0] * 1000).toISOString(), step_hours: STEP_H, steps: nt,
-      horizon_hours: (nt - 1) * STEP_H, truncated: nt < STEPS, points: P.pts.length, sea_points: seaOut.length,
-      attribution: ATTRIBUTION, format: 'RHG1', format_version: FORMAT_VERSION,
+    log(`${m.id}: ${nt} adım (${(nt - 1) * STEP_H} sa${nt < STEPS ? ', model ufku nedeniyle kesildi' : ''}), ${(bin.length / 1024) | 0} KB, run ${meta.runInit ?? '?'}`);
+    return {
+      bin,
+      entry: {
+        api_model: m.api, name: m.name, run_time: meta.runInit ?? null, run_available: meta.runAvailable ?? null,
+        generated_at: new Date().toISOString(), start: new Date(times[0] * 1000).toISOString(), step_hours: STEP_H, steps: nt,
+        horizon_hours: (nt - 1) * STEP_H, truncated: nt < STEPS, points: P.pts.length, sea_points: seaOut.length,
+      },
     };
-    log(`${m.id}: ${nt} adım (${(nt - 1) * STEP_H} sa${nt < STEPS ? ', model ufku nedeniyle kesildi' : ''}), ${(bin.length / 1024) | 0} KB, gz ${(gz.length / 1024) | 0} KB, run ${meta.runInit ?? '?'}`);
-  }
-  for (const id of skipped) {
-    const prev = await reusePrevious(ctx, id);
-    if (prev) {
-      files[`${id}.bin`] = prev.bin;
-      files[`${id}.bin.gz`] = zlib.gzipSync(prev.bin, { level: 9 });
-      manifestModels[id] = { ...prev.entry, gz: { file: `${id}.bin.gz`, size: files[`${id}.bin.gz`].length, sha256: sha256(files[`${id}.bin.gz`]) } };
-    } else log(`UYARI: ${id} bu yayında yok (önceki yayın alınamadı); uygulama gömülü demoya döner`);
   }
 
+  // 2) Modeller: biten her model hemen yayına hazır (bellekte); durdurucu hata sonrası yenisi başlatılmaz.
+  const done = new Map(); // id → { status, bin, entry, reason? }
+  let stop = null;
+  const failed = {};
+  for (const m of models) {
+    if (stop) break;
+    if (ctx.throttle.used + P.pts.length > cfg.day) { // yarım kalacak modele çağrı harcama
+      stop = new BudgetError(`${m.id} için bütçe yetmiyor: ${ctx.throttle.used} + ${P.pts.length} > ${cfg.day}`);
+      break;
+    }
+    try {
+      const r = await buildModel(m);
+      done.set(m.id, { status: 'yeni', ...r });
+    } catch (e) {
+      if (STOPS.some((E) => e instanceof E)) stop = e;
+      else if (e instanceof FatalError) { failed[m.id] = e.message; log(`${m.id} alınamadı: ${e.message}; sıradaki modele geçiliyor`); }
+      else throw e;
+    }
+  }
+  if (stop) log(`DURDU: ${stop.message}. Bitenler yayınlanacak, kalanlar önceki yayından.`);
+
+  // 3) Yetişmeyenler: önceki yayından aynen, o da yoksa "yok".
+  for (const m of wanted) {
+    if (done.has(m.id)) continue;
+    const reason = failed[m.id] || (models.includes(m) ? stop?.message || 'başlatılamadı' : 'gün aşırı kuralı (GFS)');
+    const prev = await reusePrevious(ctx, m.id);
+    if (prev) {
+      done.set(m.id, { status: 'önceki', bin: prev.bin, entry: prev.entry, reason });
+      log(`${m.id}: önceki yayın kullanılıyor (run ${prev.entry.run_time ?? '?'})`);
+    } else {
+      done.set(m.id, { status: 'yok', reason });
+      log(`UYARI: ${m.id} bu yayında yok (${reason}); uygulama gömülü veriye döner`);
+    }
+  }
+  const fresh = [...done.values()].filter((d) => d.status === 'yeni').length;
+  if (fresh === 0) throw stop || new FatalError(`hiçbir model üretilemedi: ${JSON.stringify(failed)}`);
+
+  // 4) Yazım
+  const files = {}, manifestModels = {};
+  for (const m of wanted) {
+    const d = done.get(m.id);
+    if (d.status === 'yok') {
+      manifestModels[m.id] = { status: 'yok', reason: d.reason, name: m.name, api_model: m.api, attribution: ATTRIBUTION, format_version: FORMAT_VERSION };
+      continue;
+    }
+    const gz = zlib.gzipSync(d.bin, { level: 9 });
+    files[`${m.id}.bin`] = d.bin;
+    files[`${m.id}.bin.gz`] = gz;
+    const { gz: _g, status: _s, reason: _r, reused_from_previous: _p, ...rest } = d.entry;
+    manifestModels[m.id] = {
+      status: d.status, ...(d.reason ? { reason: d.reason } : {}),
+      file: `${m.id}.bin`, size: d.bin.length, sha256: sha256(d.bin), gz: { file: `${m.id}.bin.gz`, size: gz.length, sha256: sha256(gz) },
+      ...rest, attribution: ATTRIBUTION, format: 'RHG1', format_version: FORMAT_VERSION,
+    };
+  }
   const manifest = {
     format: 'RHG1', format_version: FORMAT_VERSION, generated_at: new Date().toISOString(), attribution: ATTRIBUTION,
     license: { data: 'CC BY 4.0 (Open-Meteo.com)', code: 'MIT' },
@@ -397,16 +487,18 @@ export async function run(opts, env = process.env, deps = {}) {
     points: { total: P.np, atmosphere: P.pts.length, sea: seaOut.length, dry_run: opts.points > 0 },
     step_hours: STEP_H,
     marine: { models: 'MFWAM (dalga/swell), Mercator (SST) – Météo-France', points: P.sea.length },
-    calls: { planned: plan(), used: ctx.throttle.used, api: cfg.key ? 'customer' : 'free' },
+    complete: [...done.values()].every((d) => d.status === 'yeni'),
+    ...(stop ? { stop_reason: stop.message } : {}),
+    calls: { planned: plan(), used: ctx.throttle.used, budget: cfg.day, api: cfg.key ? 'customer' : 'free' },
     duration_s: Math.round((ctx.now() - started) / 1000),
     models: manifestModels,
   };
   files['manifest.json'] = Buffer.from(JSON.stringify(manifest, null, 1) + '\n');
   writeAtomic(opts.out, files);
-  const idx = path.join(opts.out, 'index.html');
-  fs.writeFileSync(idx, `<!doctype html><meta charset="utf-8"><title>rotahava-veri</title>` +
+  fs.writeFileSync(path.join(opts.out, 'index.html'), `<!doctype html><meta charset="utf-8"><title>rotahava-veri</title>` +
     `<p>RotaHava harita ızgaraları: <a href="latest/manifest.json">latest/manifest.json</a></p><p>Veri: ${ATTRIBUTION}</p>\n`);
-  log(`BİTTİ: ${Object.keys(manifestModels).join(', ')} → ${path.join(opts.out, 'latest')}; çağrı ${ctx.throttle.used}; süre ${manifest.duration_s} sn`);
+  log(`BİTTİ: ${wanted.map((m) => `${m.id}=${done.get(m.id).status}`).join(', ')} → ${path.join(opts.out, 'latest')}; ` +
+    `çağrı ${ctx.throttle.used}; süre ${manifest.duration_s} sn`);
   return manifest;
 }
 

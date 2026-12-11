@@ -34,16 +34,21 @@ manifestte yazar. Yağış: adımı biten 3 saatin ortalaması (mm/sa).
 | Tam ızgara | 3.492 | 3 model + marine = 3 × 3.492 + 1.555 = 12.031 → **sınırı aşar** |
 | Deniz noktası (marine) | 1.555 | 1.555 |
 | Atmosfer: deniz + 1 hücre kıyı bandı | 2.019 | 3 × 2.019 = 6.057 |
-| **Toplam / çalıştırma** | | **7.612** (bütçe 9.500, sınır 10.000) |
+| **Toplam / çalıştırma** | | **7.612** (bütçe 9.800, sınır 10.000) |
 
 - Nokta listesi `config/points.json`'dadır; mevcut ızgaranın kara/deniz maskesinden bir kez üretildi
   (`node scripts/make_points.mjs <akdeniz_grid.bin>`). Kara noktaları dosyada "veri yok" olarak durur.
-- İstek başına ≤ 500 konum; dakikada ≤ 550, saatte ≤ 4.500 çağrı (kayan pencere). Bu yüzden tam çalıştırma
-  **~70 dakika** sürer (ilk saatte 4.500 çağrı, kalan ~3.100 saat dolunca). İş zaman aşımı 180 dk (GitHub sınırı 6 sa).
-- 429 → dakika sınırında 65 sn, saat sınırında 10 dk bekleyip yeniden dener. "Daily limit" gelirse veya
-  planlanan çağrı bütçeyi aşacaksa iş **temiz durur**: `dist/latest` yazılmaz, Pages'teki önceki veri kalır.
+- Sıra: marine → ECMWF → ICON-EU → GFS. İstek başına ≤ 250 konum; dakikada ≤ 550, saatte ≤ 4.800 çağrı (kayan pencere).
+  Tam çalıştırma **~66–70 dakika** sürer (ilk saatte 4.800 çağrı, kalan ~2.800 saat dolunca). İş zaman aşımı 180 dk (GitHub sınırı 6 sa).
+- Ağ hatası / 5xx: en çok 3 deneme, üstel geri çekilme (30 sn, 60 sn); istek zaman aşımı 180 sn. Gönderilen her istek
+  (ağ hatası dahil) bütçeye sayılır; 429 yanıtı sayılmaz.
+- 429 → dakika sınırında 65 sn, saat sınırında 10 dk bekler. Bütçe (9.800) yetmezse, Open-Meteo "Daily limit" derse
+  ya da süre 165 dakikayı geçecekse yeni istek atılmaz: **biten modeller yayınlanır**, yetişmeyenler önceki yayından
+  aynen kopyalanır. Manifestte her modelin `status` alanı: `yeni` (bu çalıştırma) · `önceki` (önceki yayından,
+  `reason` ile) · `yok` (dosya yok; uygulama gömülü veriye döner). Hiç `yeni` model yoksa iş başarısız olur ve
+  Pages'teki önceki yayın aynen kalır.
 - Nokta sayısı ileride artar ve bütçe aşılırsa GFS gün aşırı çekilir (`GFS_ALTERNATE=auto`, tek günlerde atlanır,
-  önceki yayındaki `gfs.bin` aynen kopyalanır, manifestte `reused_from_previous: true`).
+  önceki yayındaki `gfs.bin` aynen kopyalanır, manifestte `status: "önceki"`).
 - Not: GitHub Actions makineleri paylaşımlı IP kullanır; nadiren başka kullanıcılar yüzünden 429 alınabilir.
   Sık olursa aşağıdaki API anahtarı çözümdür.
 
@@ -66,6 +71,7 @@ manifestte yazar. Yağış: adımı biten 3 saatin ortalaması (mm/sa).
   node --test test/reader.test.mjs         # ağsız testler (sahte veri)
   node scripts/build.mjs                   # tam çalıştırma (~70 dk, ~7.600 çağrı)
   ```
+  Ayarlar (ortam değişkeni): `DAILY_BUDGET` 9800 · `HOUR_CAP` 4800 · `MINUTE_CAP` 550 · `CHUNK` 250 · `RUN_DEADLINE_MIN` 165.
 
 ## API anahtarı (ücretli Standard plan) eklemek
 
@@ -91,4 +97,5 @@ GitHub, 60 gün boyunca hiç hareket olmayan herkese açık depolarda zamanlanm�
 Yerleşim eski demo dosyalarıyla aynıdır (eski uygulama sürümleri okur). Yeni başlık alanları: `pmask` (verisi
 çekilen noktalar), `npts`, `stepHours`, `horizonHours`, `model.runInit`, `attribution`. Ayrıntı: `scripts/rhg1.mjs`.
 
-Çıkış kodları: 0 tamam · 2 API hatası · 3 Open-Meteo günlük sınırı · 4 kendi bütçemiz aşılacaktı.
+Çıkış kodları: 0 tamam (kısmi olabilir) · 2 API hatası · 3 Open-Meteo günlük sınırı · 4 bütçe · 5 süre
+(2–5 yalnız hiçbir model üretilemediğinde).
