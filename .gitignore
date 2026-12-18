@@ -10,3 +10,6 @@ node_modules/
 *.log
 .DS_Store
 Thumbs.db
+
+# Dart aracý
+scripts/seamark/.dart_tool/

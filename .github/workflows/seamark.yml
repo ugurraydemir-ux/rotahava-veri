@@ -1,0 +1,52 @@
+# Deniz işaretleri (OpenSeaMap/OSM seamark, ODbL): her hafta Overpass'tan yeniden çekilir.
+# Sonuç static/seamark/isaretler.json.gz olarak main'e işlenir; günlük "Veri güncelle" yayını onu
+# …/rotahava-veri/seamark/isaretler.json.gz adresine koyar. Bir parça bile inmezse hiçbir şey işlenmez.
+name: Deniz işaretleri (haftalık)
+
+on:
+  schedule:
+    # Pazar 02:00 UTC (günlük veri yayınından önce; Overpass'ın sakin saati).
+    - cron: '0 2 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: seamark
+  cancel-in-progress: false
+
+jobs:
+  seamark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+
+      - name: Bağımlılıklar
+        working-directory: scripts/seamark
+        run: dart pub get
+
+      - name: Overpass'tan çek ve dosyayı üret
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          dart run scripts/seamark/seamark_cek.dart "$RUNNER_TEMP/cache" "$RUNNER_TEMP/out"
+          test -s "$RUNNER_TEMP/out/isaretler.json.gz"
+          # Boyut denetimi: yarıdan fazla küçülmüşse (Overpass eksik döndüyse) yayınlama.
+          old=$(stat -c %s static/seamark/isaretler.json.gz)
+          new=$(stat -c %s "$RUNNER_TEMP/out/isaretler.json.gz")
+          echo "eski $old bayt, yeni $new bayt"
+          if [ "$new" -lt $((old / 2)) ]; then echo "Yeni dosya çok küçük; yayınlanmıyor."; exit 1; fi
+          cp "$RUNNER_TEMP/out/isaretler.json.gz" static/seamark/isaretler.json.gz
+
+      - name: Değiştiyse main'e işle
+        run: |
+          git add static/seamark/isaretler.json.gz
+          if git diff --cached --quiet; then echo "Değişiklik yok"; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Deniz işaretleri: $(date -u +%Y-%m-%d) verisi"
+          git push -q origin HEAD:main
