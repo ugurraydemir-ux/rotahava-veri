@@ -67,6 +67,14 @@ jobs:
           test -f dist/latest/manifest.json || { echo "manifest.json yok"; exit 1; }
           node scripts/verify.mjs dist/latest --min-bytes 500000
 
+      # Deniz işaretleri (OpenSeaMap/OSM, ODbL): depodaki static/ yayına aynen eklenir.
+      # Uygulama …/rotahava-veri/seamark/isaretler.json.gz dosyasını haftada en çok bir kez indirir.
+      - name: Sabit dosyaları ekle (deniz işaretleri)
+        run: |
+          mkdir -p dist
+          cp -r static/. dist/
+          test -s dist/seamark/isaretler.json.gz
+
       - name: Deneme çıktısını sakla (yayınlanmaz)
         if: steps.mode.outputs.publish != 'true'
         uses: actions/upload-artifact@v4
