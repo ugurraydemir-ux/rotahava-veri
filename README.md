@@ -12,6 +12,8 @@ Yayın adresi: **https://ugurraydemir-ux.github.io/rotahava-veri/latest/**
 | `latest/ecmwf.bin` (+ `.gz`) | ECMWF IFS 0,25° |
 | `latest/icon.bin` (+ `.gz`) | ICON-EU 7 km (DWD), ~5 gün |
 | `latest/gfs.bin` (+ `.gz`) | GFS 0,25° (NOAA) |
+| `latest/tekne_bakim.json` | Tekne bakım, çekek, kızak, vinç, tekne parkı, tekne yapım, malzeme ve tersane yerleri (OSM, haftalık) |
+| `seamark/isaretler.json.gz` | Deniz işaretleri: kaya, batık, şamandıra, fener (OSM/OpenSeaMap, haftalık) |
 
 Izgara: 0,5°, enlem 30–47,5, boylam −6–42 (36 × 97 = 3.492 nokta). Ufuk: bugünün 00Z'sinden 5 gün,
 3 saatlik 40 adım. Model daha kısa veriyorsa (ICON-EU) dosya o adımda kesilir; `horizon_hours` ve `truncated`
@@ -23,6 +25,35 @@ manifestte yazar. Yağış: adımı biten 3 saatin ortalaması (mm/sa).
 - **Veri:** Open-Meteo.com, **CC BY 4.0**. Kaynak modeller: ECMWF, DWD, NOAA, Météo-France.
   Uygulamada ve her yeniden yayında şu atıf gösterilmelidir:
   `Open-Meteo.com (CC BY 4.0) · ECMWF, DWD, NOAA, Météo-France`
+- **Deniz işaretleri ve tekne bakım/çekek yerleri:** OpenStreetMap verisi, **ODbL 1.0**.
+  Uygulamada şu atıf gösterilmelidir: `© OpenStreetMap katkıda bulunanlar (ODbL)`.
+  Gönüllülerce toplanan veridir; eksik veya eski olabilir.
+
+## Tekne bakım ve çekek yerleri (`latest/tekne_bakim.json`)
+
+Her pazar "Deniz işaretleri (haftalık)" iş akışının ikinci işi (`tekne_bakim`) Overpass'tan çeker
+(`node scripts/tekne_bakim.mjs`), sonuç `static/latest/tekne_bakim.json` olarak main'e işlenir ve günlük yayınla
+Pages'e çıkar. Elle: Actions → "Deniz işaretleri (haftalık)" → Run workflow → `hangisi: tekne_bakim`.
+
+- Bölge: deniz işaretleriyle aynı 2°×2° parçalar (`scripts/seamark/parcalar.json`). Parçalar karanın içini de
+  kapsadığı için yalnızca bir deniz işaretine 20 km içindeki yerler tutulur.
+- OSM etiketleri → `turler`: `waterway=boatyard` → cekek+bakim · `industrial=shipyard` → tersane ·
+  `craft=boatbuilder` → tekne_yapim · `shop=boat` → malzeme · `amenity=boat_storage` → tekne_parki ·
+  `leisure=slipway` → kizak · `seamark:small_craft_facility:category` boat_hoist → vinc, slipway → kizak,
+  boatyard → cekek+bakim, chandler → malzeme · `service:boat:repair=yes` / `repair=boat` → bakim.
+  Erişimi kapalı (`access=private/no`) kızak ve tekne parkları alınmaz.
+- 100 m içindeki kopyalar birleşir (türler birleşir, ad korunur; farklı adlı iki yer ayrı kalır).
+  Koordinatlar 5 ondalık. Alanlar (way/relation) merkez noktasıyla verilir.
+- Yalnızca OSM'deki bilgi yazılır. **Telefon** yalnızca adı olan ve craft/shop/boatyard etiketli işletmelerde,
+  **web** yalnızca adı olan yerlerde tutulur (kişisel numara riskine karşı).
+- Denetim (`test/tekne_bakim.test.mjs`): şema, boş sonuç yok, önceki dosyaya göre %60'tan fazla düşüş yok;
+  biri bozulursa dosya yazılmaz, önceki yayın kalır.
+
+```json
+{"surum":1,"uretim_zamani":"2026-12-19T10:00:00.000Z","kaynak":"© OpenStreetMap katkıda bulunanlar (ODbL)",
+ "ogeler":[{"id":"osm:n123","ad":"Örnek Çekek","lat":36.85,"lon":28.27,"turler":["cekek","bakim"],
+   "tel":null,"web":null,"osm_url":"https://www.openstreetmap.org/node/123"}]}
+```
 
 ## Kota hesabı (ücretsiz Open-Meteo)
 

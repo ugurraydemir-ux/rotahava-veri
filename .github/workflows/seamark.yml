@@ -1,6 +1,8 @@
 # Deniz işaretleri (OpenSeaMap/OSM seamark, ODbL): her hafta Overpass'tan yeniden çekilir.
 # Sonuç static/seamark/isaretler.json.gz olarak main'e işlenir; günlük "Veri güncelle" yayını onu
 # …/rotahava-veri/seamark/isaretler.json.gz adresine koyar. Bir parça bile inmezse hiçbir şey işlenmez.
+# Aynı iş akışında tekne bakım / çekek yerleri (OSM, ODbL) static/latest/tekne_bakim.json olarak yenilenir;
+# günlük yayın onu …/rotahava-veri/latest/tekne_bakim.json adresine koyar.
 name: Deniz işaretleri (haftalık)
 
 on:
@@ -8,6 +10,13 @@ on:
     # Pazar 02:00 UTC (günlük veri yayınından önce; Overpass'ın sakin saati).
     - cron: '0 2 * * 0'
   workflow_dispatch:
+    inputs:
+      hangisi:
+        description: 'Hangi veri yenilensin?'
+        required: false
+        default: hepsi
+        type: choice
+        options: [hepsi, seamark, tekne_bakim]
 
 permissions:
   contents: write
@@ -18,6 +27,7 @@ concurrency:
 
 jobs:
   seamark:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.hangisi != 'tekne_bakim' }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
@@ -50,3 +60,40 @@ jobs:
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -q -m "Deniz işaretleri: $(date -u +%Y-%m-%d) verisi"
           git push -q origin HEAD:main
+
+  # Tekne bakım ve çekek yerleri. Deniz işaretlerinden SONRA çalışır (aynı main'e yazdıkları için sırayla),
+  # o iş başarısız olsa da çalışır. Denetim: şema, boş sonuç yok, önceki dosyaya göre %60+ düşüş yok.
+  tekne_bakim:
+    needs: seamark
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.hangisi != 'seamark') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Ağsız testler
+        run: node --test test/tekne_bakim.test.mjs
+
+      - name: Overpass'tan çek, denetle ve dosyayı üret
+        run: |
+          git pull -q --rebase origin main
+          node scripts/tekne_bakim.mjs static/latest/tekne_bakim.json "$RUNNER_TEMP/tb_cache"
+          node --test test/tekne_bakim.test.mjs
+
+      - name: Değiştiyse main'e işle
+        run: |
+          git add static/latest/tekne_bakim.json
+          if git diff --cached --quiet; then echo "Değişiklik yok"; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Tekne bakım/çekek yerleri: $(date -u +%Y-%m-%d) verisi"
+          for i in 1 2 3; do
+            git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0
+            sleep 10
+          done
+          exit 1
