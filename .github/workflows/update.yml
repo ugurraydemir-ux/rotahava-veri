@@ -104,7 +104,7 @@ jobs:
     steps:
       - name: GitHub Pages'e yayınla
         id: deployment
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   # GitHub, 60 gün hareketsiz herkese açık depolarda zamanlanmış işleri kapatır.
   # Önlem 1: her başarılı yayında manifest 'veri-gunlugu' dalına işlenir (depo hareketi + çalıştırma geçmişi).
