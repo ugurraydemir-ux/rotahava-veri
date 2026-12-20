@@ -6,3 +6,7 @@ updates:
     schedule:
       interval: "monthly"
     open-pull-requests-limit: 3
+    # Büyük sürüm atlamaları (ör. v4 → v7) otomatik önerilmez; yalnız yama/küçük güncellemeler.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
