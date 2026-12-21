@@ -19,12 +19,51 @@ Izgara: 0,5°, enlem 30–47,5, boylam −6–42 (36 × 97 = 3.492 nokta). Ufuk:
 3 saatlik 40 adım. Model daha kısa veriyorsa (ICON-EU) dosya o adımda kesilir; `horizon_hours` ve `truncated`
 manifestte yazar. Yağış: adımı biten 3 saatin ortalaması (mm/sa).
 
+## Global (NOAA GFS)
+
+Akdeniz dosyalarından bağımsız, tüm dünya için 1° ızgara: `latest/global/`
+(**https://ugurraydemir-ux.github.io/rotahava-veri/latest/global/manifest.json**). Günlük iş akışında Akdeniz
+adımından sonra çalışır (`node scripts/global_noaa.mjs --out dist/latest/global --prev <önceki yayın>`);
+başarısız olursa önceki global yayın aynen kopyalanır, Akdeniz yayını hiç etkilenmez.
+
+- **Kaynak:** NOAA/NCEP GFS 1° (`pgrb2.1p00`) ve GFS-Wave 0,25° (`global.0p25`), AWS Open Data
+  (`noaa-gfs-bdp-pds`), anahtarsız. .idx dosyasından yalnız gereken mesajlar HTTP Range ile indirilir
+  (~85 MB / çalıştırma, ~2 dk). En yeni **tamamlanmış** döngü (00/06/12/18Z; f117 varsa tamam) alınır, yoksa en
+  çok 4 döngü geri gidilir. En çok 6 eşzamanlı istek, 3 deneme (üstel geri çekilme), istek zaman aşımı 60 sn.
+- **Çözücü:** `scripts/grib2.mjs` (saf Node; şablon 3.0, 5.0/5.2/5.3, bit eşlem) ve `scripts/jpeg2000.mjs`
+  (GFS-Wave şablon 5.40 = JPEG2000, kayıpsız 5/3). Bağımlılık yok.
+- **Izgara:** enlem −78…80, boylam −180…179, 1° (159 × 360 = 57.240 nokta), satır 0 = −78 (k = satır·360 + sütun).
+  40 adım × 3 sa (f000–f117), zamanlar unix saniye (döngü + f).
+- **Alanlar** (RHG1 fv 2, ölçekler Akdeniz'le aynı): `ws` rüzgâr kn (×10) · `wd` rüzgârın geldiği yön ° ·
+  `wg` ani rüzgâr kn (×10) · `ta` 2 m sıcaklık °C (×10) · `pr` yağış mm/sa (×10, adımı biten 3 saatin
+  ortalaması; GFS'in 6 saatlik ortalamalarından ayrıştırılır; f000'da yok) — tüm noktalar.
+  Deniz noktaları (`mask`): `wh` belirgin dalga yüksekliği m (×100) · `wd2` baskın dalga yönü ° · `wp` baskın
+  dalga periyodu s (×10). Dalga 0,25°'den 1°'ye: nokta denizse aynı değer, değilse ±0,5° içindeki deniz
+  noktalarının ortalaması (yön vektör ortalaması). **GFS-Wave Karadeniz ve Hazar'ı kapsamaz** (orada dalga yok).
+
+| Dosya (`latest/global/`) | İçerik |
+|---|---|
+| `manifest.json` | run zamanı, üretim zamanı, ızgara, zamanlar, dosya şablonları, boyutlar, sha256, `status` (`yeni` / `önceki`) |
+| `gfs_wind.bin` (+ `.gz`) | 40 adım, `ws wd wg` (uygulama) |
+| `gfs_wave.bin` (+ `.gz`) | 40 adım, `wh wd2 wp` (deniz noktaları; GFS-Wave alınamazsa yok) |
+| `adim/000.bin.gz` … `039.bin.gz` | Her adım tek dosya, tüm alanlar (site haritası) |
+| `blok/{bi}_{bj}.bin.gz` | 10°×10° blok, 40 adım, tüm alanlar (nokta tahmini). `bi = floor((lat+78)/10)`, `bj = floor((lon+180)/10)`; 11×11 nokta, komşu bloklarla 1 nokta çakışır (son satır 9; `bj=35` boylam 170…180, 180 = −180) |
+
+`.gz` dosyaları düz gzip'tir (Content-Encoding yok); tarayıcıda `DecompressionStream('gzip')` ile açılır.
+Elle: `node scripts/global_noaa.mjs --out dist/latest/global [--steps 2]` ·
+denetim: `node scripts/verify_global.mjs dist/latest/global` · testler (ağsız): `node --test test/global.test.mjs`.
+Deneme kipinde (`points` dolu) yalnız 2 adım üretilir.
+
+**Atıf:** `NOAA/NCEP GFS (kamu malı)`. NOAA verisi ABD kamu malıdır; atıf zorunlu değildir ama gösterilir.
+NOAA'nın onayladığı izlenimi verilmemelidir.
+
 ## Lisans ve atıf
 
 - **Kod:** MIT (bkz. `LICENSE`).
 - **Veri:** Open-Meteo.com, **CC BY 4.0**. Kaynak modeller: ECMWF, DWD, NOAA, Météo-France.
   Uygulamada ve her yeniden yayında şu atıf gösterilmelidir:
   `Open-Meteo.com (CC BY 4.0) · ECMWF, DWD, NOAA, Météo-France`
+- **Global ızgara (`latest/global/`):** NOAA/NCEP GFS ve GFS-Wave, **kamu malı**. Atıf: `NOAA/NCEP GFS (kamu malı)`.
 - **Deniz işaretleri ve tekne bakım/çekek yerleri:** OpenStreetMap verisi, **ODbL 1.0**.
   Uygulamada şu atıf gösterilmelidir: `© OpenStreetMap katkıda bulunanlar (ODbL)`.
   Gönüllülerce toplanan veridir; eksik veya eski olabilir.

@@ -67,6 +67,26 @@ jobs:
           test -f dist/latest/manifest.json || { echo "manifest.json yok"; exit 1; }
           node scripts/verify.mjs dist/latest --min-bytes 500000
 
+      # Global ızgara (NOAA GFS 1° + GFS-Wave, AWS Open Data, anahtarsız): dist/latest/global/.
+      # Akdeniz yayınını etkilemez: hata olursa önceki global yayın kopyalanır; o da yoksa adım atlanır.
+      - name: Global rüzgâr (NOAA GFS)
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          PREV_GLOBAL_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/latest/global/
+          PUBLISH: ${{ steps.mode.outputs.publish }}
+        run: |
+          if [ "$PUBLISH" = "true" ]; then STEPS_ARG=""; else STEPS_ARG="--steps 2"; fi
+          node scripts/global_noaa.mjs --out dist/latest/global --prev "$PREV_GLOBAL_URL" $STEPS_ARG
+
+      - name: Global çıktıyı denetle
+        continue-on-error: true
+        env:
+          PUBLISH: ${{ steps.mode.outputs.publish }}
+        run: |
+          if [ "$PUBLISH" = "true" ]; then MIN=40; else MIN=2; fi
+          node scripts/verify_global.mjs dist/latest/global --min-steps "$MIN"
+
       # Deniz işaretleri (OpenSeaMap/OSM, ODbL): depodaki static/ yayına aynen eklenir.
       # Uygulama …/rotahava-veri/seamark/isaretler.json.gz dosyasını haftada en çok bir kez indirir.
       - name: Sabit dosyaları ekle (deniz işaretleri)
