@@ -1,7 +1,7 @@
 {
  "format": "RHG1",
  "format_version": 2,
- "generated_at": "2026-12-20T12:44:34.250Z",
+ "generated_at": "2026-12-21T15:56:40.548Z",
  "attribution": "Open-Meteo.com (CC BY 4.0) · ECMWF, DWD, NOAA, Météo-France",
  "license": {
   "data": "CC BY 4.0 (Open-Meteo.com)",
@@ -34,24 +34,24 @@
   "budget": 1000000000,
   "api": "customer"
  },
- "duration_s": 11,
+ "duration_s": 13,
  "models": {
   "ecmwf": {
    "status": "yeni",
    "file": "ecmwf.bin",
    "size": 2276174,
-   "sha256": "8d53005ecbe3058b07584569637c48ce471cdacf7a85992ce5494c7971b43d90",
+   "sha256": "6c5e63e6354423e87a3b2bb1cce71afb016e50920070296a076e72d996c686f6",
    "gz": {
     "file": "ecmwf.bin.gz",
-    "size": 834308,
-    "sha256": "1242f4b53704ffcd92fd4f121b2efc02bf5542bb23cc6133e8d38cc4251c5db5"
+    "size": 828235,
+    "sha256": "518bcf05404a98359d170bc94195dcb5cc29e869630ee761810801dbdac9e509"
    },
    "api_model": "ecmwf_ifs025",
    "name": "ECMWF IFS 0,25°",
-   "run_time": "2026-12-20T00:00:00.000Z",
-   "run_available": "2026-12-20T07:52:15.000Z",
-   "generated_at": "2026-12-20T12:44:29.432Z",
-   "start": "2026-12-20T00:00:00.000Z",
+   "run_time": "2026-12-21T06:00:00.000Z",
+   "run_available": "2026-12-21T13:06:32.000Z",
+   "generated_at": "2026-12-21T15:56:36.111Z",
+   "start": "2026-12-21T00:00:00.000Z",
    "step_hours": 3,
    "steps": 40,
    "horizon_hours": 117,
@@ -66,18 +66,18 @@
    "status": "yeni",
    "file": "icon.bin",
    "size": 2276162,
-   "sha256": "bcd2c4c4a11331ad59c74ffbe59efaa3167d6e7c6acc6025906d50aa794efa83",
+   "sha256": "97895eeb698f98db3a13342cbf042b538863f46649f1ab57a17a647dbdbbcafd",
    "gz": {
     "file": "icon.bin.gz",
-    "size": 840666,
-    "sha256": "86ee3d4c2984efeb0a3013ed433fe0f071a19da7dcec1ebf9b33e37ffcb67565"
+    "size": 838387,
+    "sha256": "04b38b1e5a5422543ee7c5e49650731538efd930327e3b73a0daeda032b0b048"
    },
    "api_model": "icon_eu",
    "name": "ICON-EU (DWD)",
-   "run_time": "2026-12-20T09:00:00.000Z",
-   "run_available": "2026-12-20T11:56:39.000Z",
-   "generated_at": "2026-12-20T12:44:31.839Z",
-   "start": "2026-12-20T00:00:00.000Z",
+   "run_time": "2026-12-21T09:00:00.000Z",
+   "run_available": "2026-12-21T11:50:16.000Z",
+   "generated_at": "2026-12-21T15:56:38.196Z",
+   "start": "2026-12-21T00:00:00.000Z",
    "step_hours": 3,
    "steps": 40,
    "horizon_hours": 117,
@@ -92,18 +92,18 @@
    "status": "yeni",
    "file": "gfs.bin",
    "size": 2276164,
-   "sha256": "b79cf1596dea3d307c440f936c2e9f66dd627835e7e0d2c771c905f6515f37dd",
+   "sha256": "41929dd1bd9dc0ce8fa2477399c99435e5a9fdf0f816918c209c7b390dba54e0",
    "gz": {
     "file": "gfs.bin.gz",
-    "size": 836707,
-    "sha256": "9277e389ba6bc1486674cb97ff25d2607059bc162ada2ed900550b5dc103c8f3"
+    "size": 830123,
+    "sha256": "2c5e11dcdd868b00d7356fa5d4921da8c63f260d4dc30c3db69a4a802823cec4"
    },
    "api_model": "gfs_global",
    "name": "GFS (NOAA NCEP)",
-   "run_time": "2026-12-20T06:00:00.000Z",
-   "run_available": "2026-12-20T11:43:52.000Z",
-   "generated_at": "2026-12-20T12:44:33.746Z",
-   "start": "2026-12-20T00:00:00.000Z",
+   "run_time": "2026-12-21T06:00:00.000Z",
+   "run_available": "2026-12-21T12:10:14.000Z",
+   "generated_at": "2026-12-21T15:56:40.079Z",
+   "start": "2026-12-21T00:00:00.000Z",
    "step_hours": 3,
    "steps": 40,
    "horizon_hours": 117,
