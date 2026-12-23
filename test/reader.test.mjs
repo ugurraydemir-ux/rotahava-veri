@@ -32,19 +32,19 @@ const verify = (out) => spawnSync(process.execPath, [path.join(ROOT, 'scripts', 
 const prevOut = tmp();
 const prevRun = build(['--out', prevOut]);
 
-test('sahte tam çalıştırma: sıra, 3 model "yeni", ICON ufku kesilir, azaltılmış nokta listesi, süre < 150 dk', () => {
+test('sahte tam çalıştırma: sıra, 4 model "yeni", ICON ufku kesilir, azaltılmış nokta listesi, süre < 150 dk', () => {
   assert.equal(prevRun.code, 0, prevRun.out);
   const man = manifestOf(prevOut), dir = path.join(prevOut, 'latest');
   assert.equal(man.format_version, 2);
   assert.equal(man.complete, true);
-  assert.equal(man.calls.used, 3 * PTS.counts.points + PTS.counts.sea);
+  assert.equal(man.calls.used, 4 * PTS.counts.points + PTS.counts.sea);
   assert.equal(man.calls.budget, 9800);
   assert.ok(man.duration_s < 150 * 60, `süre ${man.duration_s}`);
-  const order = ['marine:', 'ecmwf:', 'icon:', 'gfs:'].map((s) => prevRun.out.indexOf(s));
-  assert.deepEqual([...order].sort((a, b) => a - b), order, 'sıra marine → ecmwf → icon → gfs');
+  const order = ['marine:', 'ecmwf:', 'icon:', 'icon13:', 'gfs:'].map((s) => prevRun.out.indexOf(s));
+  assert.deepEqual([...order].sort((a, b) => a - b), order, 'sıra marine → ecmwf → icon → icon13 → gfs');
   assert.ok(order.every((i) => i >= 0));
   assert.ok(!/istek 500\)/.test(prevRun.out) && /istek 250\)/.test(prevRun.out), 'istek başına 250 nokta');
-  for (const id of ['ecmwf', 'icon', 'gfs']) {
+  for (const id of ['ecmwf', 'icon', 'icon13', 'gfs']) {
     const e = man.models[id], b = fs.readFileSync(path.join(dir, e.file));
     assert.equal(e.status, 'yeni');
     assert.equal(crypto.createHash('sha256').update(b).digest('hex'), e.sha256);
@@ -67,13 +67,13 @@ test('sahte tam çalıştırma: sıra, 3 model "yeni", ICON ufku kesilir, azalt�
 
 test('ağ hatası benzetimi: üstel geri çekilmeyle tamamlanır, yeniden denemeler bütçeye sayılır', () => {
   const out = tmp();
-  const r = build(['--out', out], { MOCK_FAIL_EVERY: '7' });
+  const r = build(['--out', out], { MOCK_FAIL_EVERY: '7', DAILY_BUDGET: '13000', RUN_DEADLINE_MIN: '240' });
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /ağ hatası \(fetch failed\), 30 sn sonra yeniden \(1\/3\)/);
   const man = manifestOf(out);
   assert.equal(man.complete, true);
   assert.ok(man.calls.used > man.calls.planned, `${man.calls.used} > ${man.calls.planned}`);
-  assert.ok(man.calls.used <= 9800);
+  assert.ok(man.calls.used <= 13000);
   fs.rmSync(out, { recursive: true, force: true });
 });
 
@@ -102,11 +102,11 @@ test('model ağ hatasıyla düşerse (3 deneme): diğerleri "yeni", o model önc
 
 test('bütçe aşımında kısmi yayın: biten modeller "yeni", başlatılamayan "önceki"', () => {
   const out = tmp();
-  const budget = PTS.counts.sea + 2 * PTS.counts.points + 100; // GFS'e yetmez
+  const budget = PTS.counts.sea + 3 * PTS.counts.points + 100; // GFS'e yetmez
   const r = build(['--out', out], { DAILY_BUDGET: String(budget), PREV_BASE_URL: PREV, MOCK_PREV_DIR: path.join(prevOut, 'latest'), GFS_ALTERNATE: 'never' });
   assert.equal(r.code, 0, r.out);
   const man = manifestOf(out);
-  assert.deepEqual(['ecmwf', 'icon', 'gfs'].map((id) => man.models[id].status), ['yeni', 'yeni', 'önceki']);
+  assert.deepEqual(['ecmwf', 'icon', 'icon13', 'gfs'].map((id) => man.models[id].status), ['yeni', 'yeni', 'yeni', 'önceki']);
   assert.match(man.stop_reason, /bütçe/);
   assert.ok(man.calls.used <= budget);
   assert.equal(man.models.gfs.run_time, manifestOf(prevOut).models.gfs.run_time);

@@ -1,14 +1,14 @@
 #!/usr/bin/env node
-// RotaHava veri hattı: Open-Meteo → dist/latest/{ecmwf,icon,gfs}.bin (RHG1) + manifest.json
+// RotaHava veri hattı: Open-Meteo → dist/latest/{ecmwf,icon,icon13,gfs}.bin (RHG1) + manifest.json
 // Node 20+, npm bağımlılığı yok (yerleşik fetch, zlib, crypto).
 //
 // Kullanım:
-//   node scripts/build.mjs                    tam çalıştırma (config/points.json, marine + 3 model)
+//   node scripts/build.mjs                    tam çalıştırma (config/points.json, marine + 4 model)
 //   node scripts/build.mjs --points 5         duman testi: yalnız 5 nokta (≤ 20 çağrı)
 //   node scripts/build.mjs --mock             ağsız sahte veri (testler için, sanal saat)
 // Seçenekler: --out <klasör> (dist) · --points-file <json> · --start 2026-12-11T00:00Z · --models ecmwf,icon
 //
-// Sıra: marine → ECMWF → ICON-EU → GFS. Biten her model hemen yayına hazırdır. Bütçe, süre ya da
+// Sıra: marine → ECMWF → ICON-EU → ICON 13 km → GFS. Biten her model hemen yayına hazırdır. Bütçe, süre ya da
 // ağ sorunu yüzünden yetişmeyen model, önceki yayından (PREV_BASE_URL) aynen kopyalanır.
 // manifest.json'da her model için `status`: "yeni" (bu çalıştırma) | "önceki" (önceki yayın) | "yok".
 // En az bir model "yeni" ise yayın yapılır ve çıkış kodu 0'dır.
@@ -40,6 +40,7 @@ const FETCH_TIMEOUT_MS = 180e3;
 const MODELS = [
   { id: 'ecmwf', api: 'ecmwf_ifs025', meta: 'ecmwf_ifs025', name: 'ECMWF IFS 0,25°', windModel: 'ECMWF IFS 0,25°', resolution: '0,25° (~25 km)' },
   { id: 'icon', api: 'icon_eu', meta: 'dwd_icon_eu', name: 'ICON-EU (DWD)', windModel: 'ICON-EU 7 km', resolution: '7 km (0,0625°)' },
+  { id: 'icon13', api: 'icon_global', meta: 'dwd_icon', name: 'ICON (DWD)', windModel: 'ICON 13 km', resolution: '13 km (küresel)' },
   { id: 'gfs', api: 'gfs_global', meta: 'ncep_gfs025', name: 'GFS (NOAA NCEP)', windModel: 'GFS 0,25°', resolution: '0,25° (~27 km)' },
 ];
 // [anahtar, Open-Meteo değişkeni, ölçek]

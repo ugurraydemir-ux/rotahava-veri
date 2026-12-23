@@ -11,6 +11,7 @@ Yayın adresi: **https://ugurraydemir-ux.github.io/rotahava-veri/latest/**
 | `latest/manifest.json` | Her model için run zamanı, üretim zamanı, ufuk, adım, boyut, sha256, atıf, biçim sürümü |
 | `latest/ecmwf.bin` (+ `.gz`) | ECMWF IFS 0,25° |
 | `latest/icon.bin` (+ `.gz`) | ICON-EU 7 km (DWD), ~5 gün |
+| `latest/icon13.bin` (+ `.gz`) | ICON 13 km (DWD, küresel) |
 | `latest/gfs.bin` (+ `.gz`) | GFS 0,25° (NOAA) |
 | `latest/tekne_bakim.json` | Tekne bakım, çekek, kızak, vinç, tekne parkı, tekne yapım, malzeme ve tersane yerleri (OSM, haftalık) |
 | `seamark/isaretler.json.gz` | Deniz işaretleri: kaya, batık, şamandıra, fener (OSM/OpenSeaMap, haftalık) |
