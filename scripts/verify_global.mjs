@@ -15,7 +15,7 @@ const minSteps = +opt('--min-steps', 40);
 const errors = [], warns = [];
 const fail = (m) => errors.push(m);
 const NLAT = 159, NLON = 360;
-const LIM = { ws: [0, 200], wd: [0, 359], wg: [0, 250], ta: [-90, 60], pr: [0, 500], wh: [0, 25], wd2: [0, 359], wp: [0, 40] };
+const LIM = { pm: [850, 1100], ws: [0, 200], wd: [0, 359], wg: [0, 250], ta: [-90, 60], pr: [0, 500], wh: [0, 25], wd2: [0, 359], wp: [0, 40] };
 
 function done() {
   for (const w of warns) console.warn('UYARI:', w);
@@ -70,6 +70,16 @@ for (const [n, h] of Object.entries(m.sha256 ?? {})) {
   const p = path.join(dir, n);
   if (fs.existsSync(p) && crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex') !== h) fail(`${n}: sha256 tutmuyor`);
 }
+// Basınç (25.12.2026 öncesi yayında yoktu: önceki yayın kopyalanırsa yalnız uyarı)
+if (f.pressure_bin) {
+  const P = rhg(f.pressure_bin, { min: m.steps * NLAT * NLON * 2 });
+  if (P) {
+    if (P.h.nlat !== NLAT || P.h.nlon !== NLON || P.h.nt !== m.steps || P.h.vars[0]?.k !== 'pm') fail('basınç: boyutlar');
+    ranges('basınç', P);
+    const gzp = path.join(dir, f.pressure);
+    if (!fs.existsSync(gzp) || !zlib.gunzipSync(fs.readFileSync(gzp)).equals(fs.readFileSync(path.join(dir, f.pressure_bin)))) fail('basınç .gz içeriği .bin ile aynı değil');
+  }
+} else warns.push('basınç dosyası yok');
 // Dalga (isteğe bağlı)
 let ns = 0;
 if (f.wave_bin) {
