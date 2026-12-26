@@ -3,7 +3,8 @@
 //   node scripts/karne.mjs --dir <klasör>            tahmini ve ölçümü topla, karneyi hesapla
 //   node scripts/karne.mjs --dir <klasör> --hesapla  yalnız hesap (ağ yok)
 // Klasör: tahmin/<gün>.json (o gün verilen 72 saatlik tahmin), olcum/<gün>.json, karne.json, KARNE.md
-// Ölçüm: NOAA/NWS Aviation Weather Center (kamu malı). Tahmin: Open-Meteo (CC BY 4.0).
+// Ölçüm: NOAA/NWS Aviation Weather Center (kamu malı); `veri` alanı olan deniz istasyonları: HCMR / EMODnet Physics (CC BY-SA).
+// Deniz istasyonları kendi bölgesinde sayılır, havalimanı genel ortalamasına (Hepsi) karışmaz. Tahmin: Open-Meteo (CC BY 4.0).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +26,14 @@ export function hourlyObs(metars) {
     (out[m.icaoId] ??= {})[new Date(h).toISOString().slice(0, 13)] = [dir, m.wspd, typeof m.wgst === 'number' ? m.wgst : null];
   }
   return out;
+}
+
+/** EMODnet ERDDAP csv0 (time,WSPD m/s,QC,WDIR,QC) → hourlyObs girdisi; yalnız kalite işareti 1 olanlar. */
+export function seaRows(csv, id) {
+  const num = (x) => (x === '' || x === undefined ? NaN : Number(x));
+  return csv.trim().split('\n').map((l) => l.split(',')).filter((c) => c[2] === '1' && Number.isFinite(num(c[1]))).map((c) => ({
+    icaoId: id, obsTime: Date.parse(c[0]) / 1000, wspd: Math.round(c[1] * 19.43844) / 10, wdir: c[4]?.trim() === '1' && Number.isFinite(num(c[3])) ? num(c[3]) : null,
+  }));
 }
 
 const acc = () => ({ n: 0, abs: 0, bias: 0, sq: 0, vn: 0, vsq: 0, gn: 0, gabs: 0, strong: 0, missed: 0 });
@@ -63,7 +72,7 @@ export function score(tahminler, olcum, stations) {
       if (!ilk || key < ilk) ilk = key;
       if (!son || key > son) son = key;
       Object.keys(MODELS).forEach((m, q) => {
-        for (const [grup, ad] of [['hepsi', 'Hepsi'], ['bolge', reg[s.id]], ['istasyon', s.id]]) add(get(grup, ad, gun, m), vals[q], o);
+        for (const [grup, ad] of [...(s.veri ? [] : [['hepsi', 'Hepsi']]), ['bolge', reg[s.id]], ['istasyon', s.id]]) add(get(grup, ad, gun, m), vals[q], o);
       });
     }
   }
@@ -83,8 +92,8 @@ export function best(row) {
 const tr = (x, d = 1) => (x == null ? '–' : x.toFixed(d).replace('.', ','));
 export function markdown(k, stations) {
   const ids = Object.keys(MODELS), ad = Object.fromEntries(stations.map((s) => [s.id, s.ad]));
-  let s = `# Rüzgâr karnesi\n\nKıyı havalimanlarındaki gerçek ölçüm ile önceden verilmiş tahminin karşılaştırması. Sayılar ortalama hatadır (knot); küçük olan iyidir.\n\n` +
-    `Dönem: ${k.ilk ?? '–'} … ${k.son ?? '–'} (UTC), ${k.tahmin_gunu} günlük tahmin, ${stations.length} havalimanı. ` +
+  let s = `# Rüzgâr karnesi\n\nKıyı havalimanları ve deniz istasyonlarındaki gerçek ölçüm ile önceden verilmiş tahminin karşılaştırması. Sayılar ortalama hatadır (knot); küçük olan iyidir.\n\n` +
+    `Dönem: ${k.ilk ?? '–'} … ${k.son ?? '–'} (UTC), ${k.tahmin_gunu} günlük tahmin, ${stations.filter((x) => !x.veri).length} havalimanı, ${stations.filter((x) => x.veri).length} deniz istasyonu. ` +
     `Kalın: en iyi model; yalnız en az ${MIN_N} ölçüm ve 0,1 knot fark varsa işaretlenir.\n`;
   if (!k.sonuc.hepsi) return s + '\nHenüz karşılaştırılacak saat yok: ilk sonuçlar, tahmin edilen saatler geçtikçe birikir.\n';
   const table = (rows, gun) => {
@@ -100,18 +109,18 @@ export function markdown(k, stations) {
   if (h) {
     s += `\n## Ayrıntı (1. gün, bütün havalimanları)\n\n| Model | Sapma | Yönle birlikte hata | Ani rüzgâr hatası | 17+ knot'ta 5 knot'tan fazla düşük |\n|---|---|---|---|---|\n`;
     for (const i of ids) s += `| ${MODELS[i][1]} | ${h[i].sapma > 0 ? '+' : ''}${tr(h[i].sapma)} | ${tr(h[i].vektor_rmse)} | ${tr(h[i].ani_hata)} | ${h[i].kuvvetli_kacan} / ${h[i].kuvvetli_n} |\n`;
-    s += `\n## Havalimanları (1. gün)\n`;
+    s += `\n## İstasyonlar (1. gün)\n`;
     table(k.sonuc.istasyon, 'gun1');
   }
-  return s + `\nHavalimanı ölçümü karadadır; koy içini temsil etmez. METAR hızı tam knot'a yuvarlanır.\n\nÖlçüm: NOAA/NWS Aviation Weather Center. Tahmin: Open-Meteo.com (CC BY 4.0) — ECMWF, DWD, NOAA.\n`;
+  return s + `\nHavalimanı ölçümü karadadır; koy içini temsil etmez. METAR hızı tam knot'a yuvarlanır. Deniz istasyonları liman içindeki mareograflardır; açık denizden daha sakin ölçebilir ve "Hepsi" satırına katılmaz.\n\nÖlçüm: NOAA/NWS Aviation Weather Center; HCMR / EMODnet Physics (CC BY-SA). Tahmin: Open-Meteo.com (CC BY 4.0) — ECMWF, DWD, NOAA.\n`;
 }
 
-async function get(url, fetchFn, tries = 3) {
+async function get(url, fetchFn, { tries = 3, as = 'json' } = {}) {
   for (let i = 1; ; i++) {
     try {
       const r = await fetchFn(url, { signal: AbortSignal.timeout(40e3) });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return await r.json();
+      return await r[as]();
     } catch (e) {
       // Adreste API anahtarı var: hata iletisine asla adres yazılmaz.
       if (i >= tries) throw new Error(`${new URL(url).hostname}: ${e.name === 'Error' ? e.message : e.name}`);
@@ -122,16 +131,28 @@ async function get(url, fetchFn, tries = 3) {
 
 export async function collect(dir, stations, { now = Date.now(), key = '', fetchFn = fetch } = {}) {
   const write = (p, o) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, JSON.stringify(o) + '\n'); };
-  // Ölçüm: son 48 saat (bir gün atlanırsa boşluk kalmaz), gün dosyalarına eklenir.
-  const met = await get(`https://aviationweather.gov/api/data/metar?ids=${stations.map((s) => s.id).join(',')}&format=json&hours=48`, fetchFn);
-  const obs = hourlyObs(met), days = {};
+  // Ölçüm: son 40 saat, gün dosyalarına eklenir. Servis bir istekte en çok 400 kayıt verir: istasyonlar dörder dörder istenir.
+  const air = stations.filter((s) => !s.veri).map((s) => s.id), met = [];
+  for (let i = 0; i < air.length; i += 4) {
+    const part = await get(`https://aviationweather.gov/api/data/metar?ids=${air.slice(i, i + 4).join(',')}&format=json&hours=40`, fetchFn);
+    if (part.length >= 400) console.log(`UYARI: ${air.slice(i, i + 4)} kayıt sınırına ulaştı, eski saatler eksik olabilir`);
+    met.push(...part);
+  }
+  // Deniz istasyonları yaklaşık bir gün geç yayınlanır; biri alınamazsa yalnız o atlanır, ertesi gün 4 günlük pencere boşluğu doldurur.
+  const sea = (await Promise.all(stations.filter((s) => s.veri).map(async (s) => {
+    const from = new Date(now - 96 * H).toISOString().slice(0, 13) + ':00:00Z';
+    try {
+      return seaRows(await get(`https://platform-erddap.emodnet-physics.eu/erddap/tabledap/${s.veri}.csv0?time,WSPD,WSPD_QC,WDIR,WDIR_QC&time%3E=${from}`, fetchFn, { tries: 2, as: 'text' }), s.id);
+    } catch (e) { console.log(`deniz istasyonu ${s.id} alınamadı (${e.message})`); return []; }
+  }))).flat();
+  const obs = hourlyObs([...met, ...sea]), days = {};
   for (const [id, x] of Object.entries(obs)) for (const [h, v] of Object.entries(x)) ((days[h.slice(0, 10)] ??= {})[id] ??= {})[h] = v;
   for (const [d, x] of Object.entries(days)) {
     const p = path.join(dir, 'olcum', `${d}.json`), old = fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf8')) : {};
     for (const [id, v] of Object.entries(x)) old[id] = { ...v, ...old[id] };
     write(p, old);
   }
-  console.log(`ölçüm: ${met.length} METAR, ${Object.keys(obs).length}/${stations.length} havalimanı`);
+  console.log(`ölçüm: ${met.length} METAR, ${sea.length} deniz kaydı, ${Object.keys(obs).length}/${stations.length} istasyon`);
   // Tahmin: günde bir; aynı günün dosyası değiştirilmez.
   const p = path.join(dir, 'tahmin', `${day(now)}.json`);
   if (fs.existsSync(p)) return console.log('tahmin: bugünkü zaten var');

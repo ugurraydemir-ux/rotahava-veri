@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { hourlyObs, add, done, score, best, collect, compute, MODELS } from '../scripts/karne.mjs';
+import { hourlyObs, seaRows, add, done, score, best, collect, compute, MODELS } from '../scripts/karne.mjs';
 
 const st = [{ id: 'AAAA', ad: 'A', lat: 37, lon: 27, bolge: 'Ege' }];
 const T0 = Date.UTC(2026, 11, 26, 7);
@@ -13,6 +13,14 @@ test('METAR saat başına oturur: en yakın kayıt, 20 dk sınırı, değişken 
   const m = (min, wspd, wdir) => ({ icaoId: 'AAAA', obsTime: T0 / 1000 + min * 60, wspd, wdir });
   const o = hourlyObs([m(-10, 12, 300), m(5, 14, 310), m(30, 99, 0), m(50, 5, 'VRB'), m(115, 0, 0), { icaoId: 'AAAA', obsTime: T0 / 1000 }]).AAAA;
   assert.deepEqual(o, { '2026-12-26T07': [310, 14, null], '2026-12-26T08': [null, 5, null], '2026-12-26T09': [0, 0, null] });
+});
+
+test('deniz istasyonu: m/s knot olur, kalite işareti 1 olmayan ve boş kayıt atılır; Hepsi ortalamasına karışmaz', () => {
+  const csv = '2026-12-26T07:00:00Z,5.0,1,325.0,1\n2026-12-26T07:05:00Z,NaN,9,NaN,9\n2026-12-26T08:00:00Z,30.0,4,10,1\n2026-12-26T09:00:00Z,10.0,1,NaN,9\n';
+  assert.deepEqual(hourlyObs(seaRows(csv, 'D')).D, { '2026-12-26T07': [325, 9.7, null], '2026-12-26T09': [null, 19.4, null] });
+  const k = score([fc([1, 2, 3, 4])], obs, [{ ...st[0], veri: 'x' }]);
+  assert.equal(k.sonuc.hepsi, undefined);
+  assert.ok(k.sonuc.bolge.Ege.gun1);
 });
 
 test('hata, sapma, yönlü hata ve kaçan kuvvetli rüzgâr', () => {
@@ -48,6 +56,29 @@ test('en iyi model yalnız yeterli örnek ve belirgin farkla', () => {
   assert.equal(best(r(500, 2, 3)), 'x');
   assert.equal(best(r(50, 2, 3)), null);
   assert.equal(best(r(500, 2, 2.05)), null);
+});
+
+test('deniz istasyonu alınamazsa havalimanı ölçümü yine yazılır', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'karne-')), hourly = {};
+  for (const [api] of Object.values(MODELS)) for (const v of ['wind_speed_10m', 'wind_direction_10m', 'wind_gusts_10m']) hourly[`${v}_${api}`] = Array(72).fill(10);
+  await collect(dir, [...st, { ...st[0], id: 'D', veri: 'x' }], { now: T0, fetchFn: async (u) => {
+    if (u.includes('emodnet')) return new Response('x', { status: 500 });
+    if (u.includes('metar')) { assert.ok(!u.includes(',D')); return Response.json([{ icaoId: 'AAAA', obsTime: T0 / 1000, wspd: 9, wdir: 20 }]); }
+    return Response.json([{ hourly }, { hourly }]);
+  } });
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(dir, 'olcum', '2026-12-26.json'), 'utf8'))), ['AAAA']);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('havalimanları dörder dörder istenir (servisin 400 kayıt sınırı)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'karne-')), many = Array.from({ length: 9 }, (_, i) => ({ ...st[0], id: `A${i}` })), ids = [];
+  await assert.rejects(collect(dir, many, { now: T0, fetchFn: async (u) => {
+    if (!u.includes('metar')) return Response.json([]);
+    ids.push(new URL(u).searchParams.get('ids').split(',').length);
+    return Response.json([]);
+  } }), /0\/9 nokta|1\/9 nokta/);
+  assert.deepEqual(ids, [4, 4, 1]);
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test('toplama: dosyalar yazılır, bugünkü tahmin değişmez, anahtar hiçbir yere sızmaz', async () => {

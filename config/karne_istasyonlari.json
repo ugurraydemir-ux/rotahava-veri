@@ -33,5 +33,7 @@
   {"id":"LTFE","ad":"Milas-Bodrun Arpt","lat":37.245,"lon":27.673,"yukseklik":6,"bolge":"Orta ve Güney Ege"},
   {"id":"LTFG","ad":"Gazipasa Arpt","lat":36.299,"lon":32.3,"yukseklik":26,"bolge":"Akdeniz"},
   {"id":"LTFJ","ad":"Istanbul/Gokcen Intl","lat":40.899,"lon":29.309,"yukseklik":83,"bolge":"Kuzey Ege ve Marmara"},
-  {"id":"LTFM","ad":"Istanbul Arpt","lat":41.262,"lon":28.74,"yukseklik":99,"bolge":"Kuzey Ege ve Marmara"}
+  {"id":"LTFM","ad":"Istanbul Arpt","lat":41.262,"lon":28.74,"yukseklik":99,"bolge":"Kuzey Ege ve Marmara"},
+  {"id":"SKOPELOS","ad":"Skopelos deniz istasyonu","lat":39.1238,"lon":23.7297,"bolge":"Yunan deniz istasyonları","veri":"TS_70_Skopelos_TG_UND"},
+  {"id":"PALEAFOKEA","ad":"Palea Fokea deniz istasyonu","lat":37.7175,"lon":23.9452,"bolge":"Yunan deniz istasyonları","veri":"TS_70_PaleaFokea_TG_UND"}
 ]

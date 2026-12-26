@@ -174,4 +174,4 @@ Yerleşim eski demo dosyalarıyla aynıdır (eski uygulama sürümleri okur). Ye
 
 ## Rüzgâr karnesi
 
-Her gün 35 kıyı havalimanının ölçümü (METAR, NOAA/NWS Aviation Weather Center) ile ECMWF, ICON-EU, ICON ve GFS tahminleri karşılaştırılır (`scripts/karne.mjs`, `karne.yml`). Sonuç `karne` dalındaki `KARNE.md` ve `karne.json` dosyalarındadır.
+Her gün 35 kıyı havalimanının ölçümü (METAR, NOAA/NWS Aviation Weather Center) ve iki Yunan deniz istasyonunun ölçümü (HCMR / EMODnet Physics, CC BY-SA) ile ECMWF, ICON-EU, ICON ve GFS tahminleri karşılaştırılır (`scripts/karne.mjs`, `karne.yml`). Sonuç `karne` dalındaki `KARNE.md` ve `karne.json` dosyalarındadır.
