@@ -9,7 +9,7 @@
     "build": "node scripts/build.mjs",
     "smoke": "node scripts/build.mjs --points 5",
     "verify": "node scripts/verify.mjs dist/latest",
-    "test": "node --test test/reader.test.mjs test/tekne_bakim.test.mjs test/global.test.mjs",
+    "test": "node --test test/reader.test.mjs test/tekne_bakim.test.mjs test/global.test.mjs test/karne.test.mjs",
     "global": "node scripts/global_noaa.mjs --out dist/latest/global",
     "verify:global": "node scripts/verify_global.mjs dist/latest/global"
   }

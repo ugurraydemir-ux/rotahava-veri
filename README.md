@@ -171,3 +171,7 @@ Yerleşim eski demo dosyalarıyla aynıdır (eski uygulama sürümleri okur). Ye
 
 Çıkış kodları: 0 tamam (kısmi olabilir) · 2 API hatası · 3 Open-Meteo günlük sınırı · 4 bütçe · 5 süre
 (2–5 yalnız hiçbir model üretilemediğinde).
+
+## Rüzgâr karnesi
+
+Her gün 35 kıyı havalimanının ölçümü (METAR, NOAA/NWS Aviation Weather Center) ile ECMWF, ICON-EU, ICON ve GFS tahminleri karşılaştırılır (`scripts/karne.mjs`, `karne.yml`). Sonuç `karne` dalındaki `KARNE.md` ve `karne.json` dosyalarındadır.

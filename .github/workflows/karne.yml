@@ -1,0 +1,47 @@
+# Rüzgâr karnesi: kıyı havalimanı ölçümü ile önceden verilmiş tahminlerin günlük karşılaştırması.
+# Sonuç `karne` dalına yazılır (KARNE.md, karne.json, tahmin/, olcum/); Pages yayınına dokunmaz.
+name: Rüzgâr karnesi
+
+on:
+  schedule:
+    - cron: '20 8 * * *' # günlük veri güncellemesinden (06:30) sonra
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: karne
+  cancel-in-progress: false
+
+jobs:
+  karne:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+      - name: Çevrimdışı testler
+        run: node --test test/karne.test.mjs
+      - name: Karne dalını hazırla
+        run: |
+          if git fetch origin karne:refs/remotes/origin/karne 2>/dev/null; then git worktree add -B karne kd origin/karne
+          else git worktree add --detach kd && cd kd && git checkout --orphan karne && git rm -rfq . ; fi
+      - name: Topla ve hesapla
+        id: topla
+        continue-on-error: true
+        env:
+          OPEN_METEO_API_KEY: ${{ secrets.OPEN_METEO_API_KEY }}
+        run: node scripts/karne.mjs --dir kd
+      - name: Karneyi kaydet
+        run: |
+          cd kd
+          cat KARNE.md >> "$GITHUB_STEP_SUMMARY"
+          git add -A
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -qm "Karne $(date -u +%F)" || { echo 'değişiklik yok'; exit 0; }
+          git push origin HEAD:karne
+      - name: Toplama hatasını bildir
+        if: steps.topla.outcome == 'failure'
+        run: exit 1
