@@ -47,6 +47,15 @@ for (const [id, e] of models) {
   } catch (err) {
     fail(`${id}: RHG1 okunamadı: ${err.message}`);
   }
+  if (e.kiyi) {
+    const kb = fs.existsSync(path.join(dir, e.kiyi.file)) ? fs.readFileSync(path.join(dir, e.kiyi.file)) : Buffer.alloc(0);
+    if (kb.length !== e.kiyi.size || crypto.createHash('sha256').update(kb).digest('hex') !== e.kiyi.sha256) fail(`${id}: kıyı dosyası tutmuyor`);
+    else {
+      const k = readRhg1(kb).h;
+      if (k.agirlik?.length !== k.nlat * k.nlon) fail(`${id}: kıyı ağırlığı eksik`);
+      console.log(`${id} kıyı: ${kb.length} B (gz ${e.kiyi.gz.size}), nokta ${k.npts}, deniz ${k.ns}, ${k.grid.step}°`);
+    }
+  }
   if (e.gz) {
     const gf = path.join(dir, e.gz.file);
     if (!fs.existsSync(gf)) fail(`${id}: ${e.gz.file} yok`);

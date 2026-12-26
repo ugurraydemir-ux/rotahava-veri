@@ -9,7 +9,8 @@ Yayın adresi: **https://ugurraydemir-ux.github.io/rotahava-veri/latest/**
 | Dosya | İçerik |
 |---|---|
 | `latest/manifest.json` | Her model için run zamanı, üretim zamanı, ufuk, adım, boyut, sha256, atıf, biçim sürümü |
-| `latest/ecmwf.bin` (+ `.gz`) | ECMWF IFS 0,25° |
+| `latest/ecmwf.bin` (+ `.gz`) | ECMWF IFS 9 km |
+| `latest/{ecmwf,icon}_kiyi.bin` (+ `.gz`) | Aynı model, 0,1° kıyı ızgarası (Ege, İyon, Marmara, Türkiye'nin Akdeniz kıyıları); nokta listesi OSM deniz maskesinden (ODbL) |
 | `latest/icon.bin` (+ `.gz`) | ICON-EU 7 km (DWD), ~5 gün |
 | `latest/icon13.bin` (+ `.gz`) | ICON 13 km (DWD, küresel) |
 | `latest/gfs.bin` (+ `.gz`) | GFS 0,25° (NOAA) |

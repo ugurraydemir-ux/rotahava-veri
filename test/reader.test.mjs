@@ -18,7 +18,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PREV = 'https://ornek.invalid/rotahava-veri/latest/';
 const PTS = JSON.parse(fs.readFileSync(path.join(ROOT, 'config', 'points.json'), 'utf8'));
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'rhv-'));
-const clean = { OPEN_METEO_API_KEY: '', PREV_BASE_URL: '', DAILY_BUDGET: '', HOUR_CAP: '', CHUNK: '', RUN_DEADLINE_MIN: '', MOCK_FAIL_EVERY: '', MOCK_FAIL_MODEL: '', MOCK_PREV_DIR: '' };
+const clean = { OPEN_METEO_API_KEY: '', KIYI: '', PREV_BASE_URL: '', DAILY_BUDGET: '', HOUR_CAP: '', CHUNK: '', RUN_DEADLINE_MIN: '', MOCK_FAIL_EVERY: '', MOCK_FAIL_MODEL: '', MOCK_PREV_DIR: '' };
 
 function build(args, env = {}) {
   const r = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'build.mjs'), '--mock', '--start', '2026-12-11T00:00Z', ...args],
@@ -98,6 +98,37 @@ test('model ağ hatasıyla düşerse (3 deneme): diğerleri "yeni", o model önc
   assert.ok(!fs.existsSync(path.join(out2, 'latest', 'icon.bin')));
   assert.equal(verify(out2).status, 0);
   for (const o of [out, out2]) fs.rmSync(o, { recursive: true, force: true });
+});
+
+test('kıyı ızgarası: 0,1°, iki model tek istekte, ağırlık alanı; hata yalnız kıyıyı düşürür', () => {
+  const K = JSON.parse(fs.readFileSync(path.join(ROOT, 'config', 'kiyi_points.json'), 'utf8'));
+  const out = tmp(), env = { KIYI: '1', DAILY_BUDGET: '99999', HOUR_CAP: '99999' };
+  const r = build(['--out', out], env);
+  assert.equal(r.code, 0, r.out);
+  const man = manifestOf(out);
+  assert.equal(man.calls.used, 4 * PTS.counts.points + PTS.counts.sea + K.counts.points + K.counts.sea);
+  assert.ok(!man.models.gfs.kiyi && !man.models.icon13.kiyi);
+  for (const id of ['ecmwf', 'icon']) {
+    const g = readRhg1(fs.readFileSync(path.join(out, 'latest', man.models[id].kiyi.file)));
+    assert.equal(g.h.grid.step, 0.1);
+    assert.equal(g.h.nt, man.models[id].steps);
+    assert.equal(g.h.agirlik.length, g.np);
+    const k = K.pmask.indexOf('1');
+    assert.ok(Number.isFinite(g.vars.ws[k]));
+  }
+  assert.equal(verify(out).status, 0);
+  // Önceki yayın yeniden kullanılırsa kıyı dosyası da gelir.
+  const o2 = tmp();
+  assert.equal(build(['--out', o2], { ...env, MOCK_FAIL_MODEL: 'icon', PREV_BASE_URL: PREV, MOCK_PREV_DIR: path.join(out, 'latest') }).code, 0);
+  assert.equal(manifestOf(o2).models.icon.status, 'önceki');
+  assert.equal(manifestOf(o2).models.icon.kiyi.sha256, man.models.icon.kiyi.sha256);
+  assert.ok(manifestOf(o2).models.ecmwf.kiyi);
+  assert.equal(verify(o2).status, 0);
+  // Bütçe kıyıya yetmezse genel ızgaralar yine yayınlanır.
+  const o3 = tmp();
+  assert.equal(build(['--out', o3], { KIYI: '1', DAILY_BUDGET: '9800' }).code, 0);
+  assert.ok(manifestOf(o3).models.ecmwf.status === 'yeni' && !manifestOf(o3).models.ecmwf.kiyi);
+  for (const o of [out, o2, o3]) fs.rmSync(o, { recursive: true, force: true });
 });
 
 test('bütçe aşımında kısmi yayın: biten modeller "yeni", başlatılamayan "önceki"', () => {

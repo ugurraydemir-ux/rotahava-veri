@@ -18,6 +18,7 @@
 //   PREV_BASE_URL       önceki yayın, ör. https://ugurraydemir-ux.github.io/rotahava-veri/latest/
 //   DAILY_BUDGET (9800) HOUR_CAP (4800) MINUTE_CAP (550) CHUNK (250)  – kota (çağrı = konum).
 //   RUN_DEADLINE_MIN (165) bu süreden sonra yeni istek atılmaz, bitenler yayınlanır.
+//   KIYI (ücretli planda açık) 1 → kıyı ızgarası da üretilir: <model>_kiyi.bin (config/kiyi_points.json)
 //   GFS_ALTERNATE       auto (bütçe yetmezse tek günlerde GFS atlanır) | always | never
 //
 // Çıkış kodları: 0 tamam (kısmi olabilir) · 1 beklenmeyen hata · 2 API hatası · 3 Open-Meteo günlük
@@ -38,11 +39,13 @@ const FETCH_TIMEOUT_MS = 180e3;
 
 // Öncelik sırası: ECMWF varsayılan model, önce o çekilir.
 const MODELS = [
-  { id: 'ecmwf', api: 'ecmwf_ifs025', meta: 'ecmwf_ifs025', name: 'ECMWF IFS 0,25°', windModel: 'ECMWF IFS 0,25°', resolution: '0,25° (~25 km)' },
+  { id: 'ecmwf', api: 'ecmwf_ifs', meta: 'ecmwf_ifs', name: 'ECMWF IFS', windModel: 'ECMWF IFS 9 km', resolution: '9 km (O1280)' },
   { id: 'icon', api: 'icon_eu', meta: 'dwd_icon_eu', name: 'ICON-EU (DWD)', windModel: 'ICON-EU 7 km', resolution: '7 km (0,0625°)' },
   { id: 'icon13', api: 'icon_global', meta: 'dwd_icon', name: 'ICON (DWD)', windModel: 'ICON 13 km', resolution: '13 km (küresel)' },
   { id: 'gfs', api: 'gfs_global', meta: 'ncep_gfs025', name: 'GFS (NOAA NCEP)', windModel: 'GFS 0,25°', resolution: '0,25° (~27 km)' },
 ];
+// Kıyı ızgarası (0,1°) bu modeller için üretilir: çözünürlüğü 0,5°'den çok daha ince olanlar.
+const KIYI_MODELS = ['ecmwf', 'icon'];
 // [anahtar, Open-Meteo değişkeni, ölçek]
 const ATM = [['ws', 'wind_speed_10m', 10], ['wd', 'wind_direction_10m', 1], ['wg', 'wind_gusts_10m', 10], ['ta', 'temperature_2m', 10], ['pr', 'precipitation', 10]];
 const SEA = [['wh', 'wave_height', 100], ['wd2', 'wave_direction', 1], ['wp', 'wave_period', 10], ['sh', 'swell_wave_height', 100],
@@ -60,7 +63,7 @@ const sha256 = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const q16 = (x) => Math.max(-32767, Math.min(32767, Math.round(x)));
 
 function parseArgs(argv) {
-  const o = { points: 0, mock: false, out: path.join(ROOT, 'dist'), pointsFile: path.join(ROOT, 'config', 'points.json'), start: null, models: MODELS.map((m) => m.id) };
+  const o = { points: 0, mock: false, out: path.join(ROOT, 'dist'), pointsFile: path.join(ROOT, 'config', 'points.json'), kiyiFile: path.join(ROOT, 'config', 'kiyi_points.json'), start: null, models: MODELS.map((m) => m.id) };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i], next = () => {
       if (i + 1 >= argv.length) throw new Error(`${a} bir değer ister`);
@@ -91,6 +94,7 @@ function config(env) {
     minute: num(env.MINUTE_CAP, key ? 1e9 : 550),
     chunk: num(env.CHUNK, 250),
     deadlineMin: num(env.RUN_DEADLINE_MIN, 165),
+    kiyi: env.KIYI ? env.KIYI === '1' : !!key,
     gfsAlternate: env.GFS_ALTERNATE || 'auto',
     prevBase: (env.PREV_BASE_URL || '').trim(),
   };
@@ -234,7 +238,7 @@ function loadPoints(file, nDry) {
     pts = [...new Set(pick)].sort((a, b) => a - b);
     sea = pts.slice();
   }
-  return { G, nlat, nlon, np, pts, sea, latlon };
+  return { G, nlat, nlon, np, pts, sea, latlon, agirlik: c.agirlik };
 }
 
 // --- Sahte API (ağsız test) ---
@@ -264,7 +268,7 @@ function mockFetch(P, cfg, env) {
     const t0 = Date.parse(b.get('start_hour') + 'Z') / 1000, t1 = Date.parse(b.get('end_hour') + 'Z') / 1000;
     const time = [];
     for (let t = t0; t <= t1; t += 3600) time.push(t);
-    const vars = b.get('hourly').split(','), icon = b.get('models') === 'icon_eu', marine = url.includes('marine');
+    const mods = (b.get('models') ?? '').split(','), vars = b.get('hourly').split(','), icon = b.get('models') === 'icon_eu', marine = url.includes('marine');
     const horizon = time[0] + 2 * 3600 + 114 * 3600; // ICON-EU sahte ufku: 114 sa → 39 adım
     const out = lats.map((la, q) => {
       const lo = lons[q], land = marine && !seaSet.has(key(la, lo));
@@ -278,6 +282,8 @@ function mockFetch(P, cfg, env) {
             wave_period: 6 + s, swell_wave_height: 0.6 + 0.4 * s, swell_wave_direction: 250, swell_wave_period: 9, sea_surface_temperature: 17 + s }[v] ?? 0).toFixed(2);
         });
       }
+      // Birden çok model: alan adları model ekiyle gelir.
+      if (mods.length > 1) for (const v of vars) { for (const m of mods) hourly[`${v}_${m}`] = hourly[v]; delete hourly[v]; }
       return { latitude: la, longitude: lo, elevation: 0, hourly };
     });
     return new Response(JSON.stringify(out.length === 1 ? out[0] : out));
@@ -298,7 +304,14 @@ async function reusePrevious(ctx, id) {
     const bin = Buffer.from(await br.arrayBuffer());
     if (sha256(bin) !== e.sha256) return null;
     readRhg1(bin);
-    return { entry: e, bin };
+    // Kıyı ızgarası aynı çalıştırmaya ait: o da kopyalanır; bozuksa yalnız kıyı düşer.
+    let kiyiBin = null;
+    if (e.kiyi?.file) {
+      const kr = await ctx.fetch(base + e.kiyi.file, { signal: AbortSignal.timeout(120e3) });
+      const kb = kr.ok ? Buffer.from(await kr.arrayBuffer()) : null;
+      if (kb && sha256(kb) === e.kiyi.sha256) kiyiBin = kb;
+    }
+    return { entry: e, bin, kiyiBin };
   } catch (err) {
     log(`önceki ${id} alınamadı: ${err.message}`);
     return null;
@@ -426,6 +439,45 @@ export async function run(opts, env = process.env, deps = {}) {
     };
   }
 
+  // Tek istekte iki model (5 × 2 = 10 değişken): Open-Meteo'da konum başına 1 çağrı sayılır.
+  async function buildKiyi(done) {
+    const K = loadPoints(opts.kiyiFile, 0);
+    const list = KIYI_MODELS.map((id) => MODELS.find((m) => m.id === id)).filter((m) => done.get(m.id)?.status === 'yeni');
+    if (!list.length) return;
+    const time = { timeformat: 'unixtime', timezone: 'GMT', end_hour: iso(tLast) };
+    const ma = await fetchAll(ctx, cfg.maUrl, K.sea.map(K.latlon), { hourly: SEA.map((s) => s[1]).join(','), start_hour: iso(times[0]), ...time }, 'kıyı marine');
+    const fc = await fetchAll(ctx, cfg.fcUrl, K.pts.map(K.latlon), {
+      hourly: ATM.map((a) => a[1]).join(','), models: list.map((m) => m.api).join(','), wind_speed_unit: 'kn', cell_selection: 'sea',
+      start_hour: iso(times[0] - 2 * 3600), ...time }, 'kıyı rüzgâr');
+    const seaBlocks = SEA.map(([, src, scale]) => {
+      const a = new Int16Array(STEPS * K.sea.length).fill(NODATA);
+      ma.forEach((r, q) => steps(r, src, times, false).forEach((x, s) => { if (x != null) a[s * K.sea.length + q] = q16(x * scale); }));
+      return a;
+    });
+    const str = (a) => { const m = new Uint8Array(K.np); for (const k of a) m[k] = 1; return Array.from(m).join(''); };
+    for (const m of list) {
+      const d = done.get(m.id), nt = d.entry.steps;
+      const blocks = ATM.map(([key, src, scale]) => {
+        const a = new Int16Array(nt * K.np).fill(NODATA), name = list.length > 1 ? `${src}_${m.api}` : src;
+        fc.forEach((r, q) => steps(r, name, times, key === 'pr').forEach((x, s) => { if (s < nt && x != null) a[s * K.np + K.pts[q]] = q16(x * scale); }));
+        return a;
+      });
+      const dolu = K.pts.filter((k) => blocks[0][k] !== NODATA).length;
+      if (dolu * 2 < K.pts.length) { log(`UYARI: ${m.id} kıyı ızgarası boş (${dolu}/${K.pts.length})`); continue; }
+      const header = {
+        v: 1, fv: FORMAT_VERSION, fetchedAt: Date.now(), source: 'Open-Meteo (CC BY 4.0)', attribution: ATTRIBUTION,
+        windModel: m.windModel, waveModel: 'MFWAM (Météo-France)', sstModel: 'Mercator (Météo-France)',
+        grid: K.G, nlat: K.nlat, nlon: K.nlon, nt, ns: K.sea.length, stepHours: STEP_H, horizonHours: (nt - 1) * STEP_H,
+        times: times.slice(0, nt), vars: [...ATM, ...SEA].map(([k, , scale], i) => ({ k, atm: i < ATM.length, scale })),
+        model: { id: m.id, apiModel: m.api, name: m.name, resolution: m.resolution, runInit: d.entry.run_time ?? null },
+        npts: K.pts.length, pmask: str(K.pts), mask: str(K.sea), agirlik: K.agirlik,
+      };
+      d.kiyiBin = encodeRhg1(header, [...blocks, ...seaBlocks.map((b) => b.subarray(0, nt * K.sea.length))]);
+      readRhg1(d.kiyiBin);
+      log(`${m.id} kıyı: ${K.pts.length} nokta, ${(d.kiyiBin.length / 1024) | 0} KB`);
+    }
+  }
+
   // 2) Modeller: biten her model hemen yayına hazır (bellekte); durdurucu hata sonrası yenisi başlatılmaz.
   const done = new Map(); // id → { status, bin, entry, reason? }
   let stop = null;
@@ -453,11 +505,19 @@ export async function run(opts, env = process.env, deps = {}) {
     const reason = failed[m.id] || (models.includes(m) ? stop?.message || 'başlatılamadı' : 'gün aşırı kuralı (GFS)');
     const prev = await reusePrevious(ctx, m.id);
     if (prev) {
-      done.set(m.id, { status: 'önceki', bin: prev.bin, entry: prev.entry, reason });
+      done.set(m.id, { status: 'önceki', bin: prev.bin, kiyiBin: prev.kiyiBin, entry: prev.entry, reason });
       log(`${m.id}: önceki yayın kullanılıyor (run ${prev.entry.run_time ?? '?'})`);
     } else {
       done.set(m.id, { status: 'yok', reason });
       log(`UYARI: ${m.id} bu yayında yok (${reason}); uygulama gömülü veriye döner`);
+    }
+  }
+  // 3b) Kıyı ızgarası: hata olursa yalnız bu ek düşer, genel ızgaralar yine yayınlanır.
+  if (cfg.kiyi && opts.points === 0 && !stop) {
+    try {
+      await buildKiyi(done);
+    } catch (e) {
+      log(`UYARI: kıyı ızgarası üretilemedi: ${e.message}`);
     }
   }
   const fresh = [...done.values()].filter((d) => d.status === 'yeni').length;
@@ -474,11 +534,18 @@ export async function run(opts, env = process.env, deps = {}) {
     const gz = zlib.gzipSync(d.bin, { level: 9 });
     files[`${m.id}.bin`] = d.bin;
     files[`${m.id}.bin.gz`] = gz;
-    const { gz: _g, status: _s, reason: _r, reused_from_previous: _p, ...rest } = d.entry;
+    const { gz: _g, status: _s, reason: _r, reused_from_previous: _p, kiyi: _k, ...rest } = d.entry;
+    let kiyi;
+    if (d.kiyiBin) {
+      const kg = zlib.gzipSync(d.kiyiBin, { level: 9 }), f = `${m.id}_kiyi.bin`;
+      files[f] = d.kiyiBin;
+      files[f + '.gz'] = kg;
+      kiyi = { file: f, size: d.kiyiBin.length, sha256: sha256(d.kiyiBin), gz: { file: f + '.gz', size: kg.length, sha256: sha256(kg) } };
+    }
     manifestModels[m.id] = {
       status: d.status, ...(d.reason ? { reason: d.reason } : {}),
       file: `${m.id}.bin`, size: d.bin.length, sha256: sha256(d.bin), gz: { file: `${m.id}.bin.gz`, size: gz.length, sha256: sha256(gz) },
-      ...rest, attribution: ATTRIBUTION, format: 'RHG1', format_version: FORMAT_VERSION,
+      ...rest, ...(kiyi ? { kiyi } : {}), attribution: ATTRIBUTION, format: 'RHG1', format_version: FORMAT_VERSION,
     };
   }
   const manifest = {
