@@ -6,6 +6,8 @@
 // Çıktı (--out altında):
 //   gfs_wind.bin(.gz)   nt adım, ws/wd/wg, tüm noktalar
 //   gfs_basinc.bin(.gz) nt adım, pm (deniz seviyesi basıncı, hPa), tüm noktalar
+//   gfs_wind_uzak.bin(.gz), gfs_basinc_uzak.bin(.gz)  aynı alanlar, f114–f258, 6 saatlik (6–10. günler; uygulama
+//                       yalnız o günlere bakılınca indirir; alınamazsa atlanır)
 //   gfs_wave.bin(.gz)   nt adım, wh/wd2/wp, dalgası olan noktalar (dalga yoksa üretilmez)
 //   adim/000.bin.gz …   her adım tek dosya: ws, wd, wg, ta, pr (+ wh, wd2, wp)
 //   blok/{bi}_{bj}.bin.gz  10°×10° (11×11 nokta, kenarlar 1 nokta çakışır), nt adım, tüm değişkenler
@@ -21,6 +23,8 @@ import { decodeGrib2 } from './grib2.mjs';
 
 const BASE = (process.env.GFS_BASE_URL || 'https://noaa-gfs-bdp-pds.s3.amazonaws.com').replace(/\/$/, '');
 const STEP_H = 3, STEPS = 40, LAST_F = (STEPS - 1) * STEP_H; // f000..f117
+// Uzak günler: ilk dosyanın sonuyla (f117) çakışsın diye f114'ten başlar; önceki akşamın döngüsünde bile 10. günü kapsar.
+const FAR_H = 6, FAR = Array.from({ length: 25 }, (_, i) => 114 + i * FAR_H); // f114..f258
 const MAX_PAR = 6, TRIES = 3, TIMEOUT_MS = 60e3, MAX_BACK_CYCLES = 4;
 export const G = { latMin: -78, latMax: 80, lonMin: -180, lonMax: 179, step: 1 };
 export const NLAT = 159, NLON = 360, NP = NLAT * NLON, BLOK = 10;
@@ -180,7 +184,7 @@ async function pickCycle(forced) {
 }
 
 // ---- RHG1 dosyası (alt ızgara + zaman listesi) ----
-function makeRhg1(D, base, { r0, nr, c0, nc, tList, vars, extra = {} }) {
+function makeRhg1(D, base, { r0, nr, c0, nc, tList, vars, extra = {}, stepH = STEP_H }) {
   const np = nr * nc, gk = new Int32Array(np);
   for (let rr = 0; rr < nr; rr++) for (let cc = 0; cc < nc; cc++) gk[rr * nc + cc] = (r0 + rr) * NLON + ((c0 + cc) % NLON);
   let mask = '', sea = [];
@@ -193,13 +197,47 @@ function makeRhg1(D, base, { r0, nr, c0, nc, tList, vars, extra = {} }) {
   });
   const header = {
     ...base, grid: { latMin: G.latMin + r0, latMax: G.latMin + r0 + nr - 1, lonMin: G.lonMin + c0, lonMax: G.lonMin + c0 + nc - 1, step: 1 },
-    nlat: nr, nlon: nc, nt, ns, stepHours: STEP_H, horizonHours: (nt - 1) * STEP_H, times: tList.map((t) => D.times[t]),
+    nlat: nr, nlon: nc, nt, ns, stepHours: stepH, horizonHours: (nt - 1) * stepH, times: tList.map((t) => D.times[t]),
     vars: vars.map(([k, scale, atm]) => ({ k, atm, scale })), ...extra,
     npts: np, pmask: '1'.repeat(np), mask,
   };
   const bin = encodeRhg1(header, blocks);
   readRhg1(bin); // kendi okuyucumuzla doğrula
   return bin;
+}
+
+// u, v, ani rüzgâr, sıcaklık (varsa) ve basıncı [data]'nın [s]. adımına yazar.
+function storeAtm(data, s, F) {
+  const u = F.u.values, v = F.v.values, g = F.gust.values, t = F.t?.values, pm = F.pm.values, o = s * NP;
+  for (let k = 0; k < NP; k++) {
+    const q = SRC1[k], uu = u[q], vv = v[q];
+    data.ws[o + k] = q16(Math.hypot(uu, vv) * KN * 10);
+    let d = Math.round((Math.atan2(-uu, -vv) * 180 / Math.PI + 360) % 360);
+    if (d === 360) d = 0;
+    data.wd[o + k] = Number.isFinite(uu) && Number.isFinite(vv) ? d : NODATA;
+    data.wg[o + k] = q16(g[q] * KN * 10);
+    if (t) data.ta[o + k] = q16((t[q] - 273.15) * 10);
+    data.pm[o + k] = q16(pm[q] / 10); // Pa → hPa × 10
+  }
+}
+
+// Uzak günler (6 saatlik): rüzgâr ve basınç. Hata fırlatırsa çağıran atlar.
+async function fetchFar(cycle) {
+  const data = {};
+  for (const k of ['ws', 'wd', 'wg', 'pm']) data[k] = new Int16Array(FAR.length * NP).fill(NODATA);
+  await Promise.all(FAR.map(async (f, s) => {
+    const url = atmUrl(cycle, f), idx = parseIdx((await get(`${url}.idx`)).toString('utf8'));
+    const F = await fetchMessages(url, idx, [...ATM_MSG.filter(([n]) => n !== 't'), MSLET].map(([n, v, lev, pid]) => [n, pick(idx, v, lev, f, url), pid]));
+    for (const k in F) {
+      checkGrid(F[k], 360, 181, 1, url);
+      if (F[k].refTime !== cycle) throw new Error(`${url}: döngü zamanı tutmuyor`);
+    }
+    storeAtm(data, s, F);
+  }));
+  for (const [k, lo, hi] of [['ws', 0, 2000], ['wg', 0, 2500], ['pm', 8500, 11000]]) {
+    for (const x of data[k]) if (x === NODATA || x < lo || x > hi) throw new Error(`uzak ${k}: aralık dışı ya da boş (${x})`);
+  }
+  return { data, times: FAR.map((f) => cycle + f * 3600) };
 }
 
 async function produce(outDir, nSteps, forcedCycle) {
@@ -235,17 +273,7 @@ async function produce(outDir, nSteps, forcedCycle) {
       checkGrid(F[k], 360, 181, 1, url);
       if (F[k].refTime !== cycle) throw new Error(`${url}: döngü zamanı tutmuyor`);
     }
-    const u = F.u.values, v = F.v.values, g = F.gust.values, t = F.t.values, pm = F.pm.values, o = s * NP;
-    for (let k = 0; k < NP; k++) {
-      const q = SRC1[k], uu = u[q], vv = v[q];
-      data.ws[o + k] = q16(Math.hypot(uu, vv) * KN * 10);
-      let d = Math.round((Math.atan2(-uu, -vv) * 180 / Math.PI + 360) % 360);
-      if (d === 360) d = 0;
-      data.wd[o + k] = Number.isFinite(uu) && Number.isFinite(vv) ? d : NODATA;
-      data.wg[o + k] = q16(g[q] * KN * 10);
-      data.ta[o + k] = q16((t[q] - 273.15) * 10);
-      data.pm[o + k] = q16(pm[q] / 10); // Pa → hPa × 10
-    }
+    storeAtm(data, s, F);
     prRaw[s] = prRow ? { a: prRow.a, b: prRow.b, v: F.pr.values } : null;
     if (withWave) {
       try {
@@ -305,6 +333,15 @@ async function produce(outDir, nSteps, forcedCycle) {
   }
   if (withWave && ns < 20000) throw new Error(`dalga noktası çok az: ${ns}`);
 
+  // Uzak günler yalnız tam çalıştırmada; alınamazsa yayın onsuz sürer (uygulama 6. günden sonra bölge dışını boş bırakır).
+  let far = null;
+  if (nSteps === STEPS) {
+    try {
+      far = await fetchFar(cycle);
+      log(`  uzak günler: ${FAR.length} adım (f${FAR[0]}–f${FAR.at(-1)})`);
+    } catch (e) { log(`UYARI: uzak günler atlandı: ${e.message}`); }
+  }
+
   // ---- Yazım ----
   const stage = `${outDir}.yeni`;
   fs.rmSync(stage, { recursive: true, force: true });
@@ -332,6 +369,12 @@ async function produce(outDir, nSteps, forcedCycle) {
   };
   [sizes.wind_bin, sizes.wind_gz] = writeBoth('gfs_wind', makeRhg1(D, base, { r0: 0, nr: NLAT, c0: 0, nc: NLON, tList: all, vars: ATMV.slice(0, 3) }));
   [sizes.pressure_bin, sizes.pressure_gz] = writeBoth('gfs_basinc', makeRhg1(D, base, { r0: 0, nr: NLAT, c0: 0, nc: NLON, tList: all, vars: [['pm', 10, true]] }));
+  if (far) {
+    const FD = { data: far.data, seaMask, times: far.times }, w = { r0: 0, nr: NLAT, c0: 0, nc: NLON, tList: FAR.map((_, i) => i), stepH: FAR_H };
+    [sizes.wind_far_bin, sizes.wind_far_gz] = writeBoth('gfs_wind_uzak', makeRhg1(FD, base, { ...w, vars: ATMV.slice(0, 3) }));
+    [sizes.pressure_far_bin, sizes.pressure_far_gz] = writeBoth('gfs_basinc_uzak', makeRhg1(FD, base, { ...w, vars: [['pm', 10, true]] }));
+    Object.assign(files, { wind_far: 'gfs_wind_uzak.bin.gz', wind_far_bin: 'gfs_wind_uzak.bin', pressure_far: 'gfs_basinc_uzak.bin.gz', pressure_far_bin: 'gfs_basinc_uzak.bin' });
+  }
   if (withWave) {
     [sizes.wave_bin, sizes.wave_gz] = writeBoth('gfs_wave', makeRhg1(D, base, { r0: 0, nr: NLAT, c0: 0, nc: NLON, tList: all, vars: SEAV }));
     files.wave = 'gfs_wave.bin.gz'; files.wave_bin = 'gfs_wave.bin';
@@ -352,15 +395,17 @@ async function produce(outDir, nSteps, forcedCycle) {
   const adimTotal = sizes.adim_gz.reduce((a, b) => a + b, 0);
   const summary = {
     wind_bin: sizes.wind_bin, wind_gz: sizes.wind_gz, pressure_bin: sizes.pressure_bin, pressure_gz: sizes.pressure_gz, wave_bin: sizes.wave_bin ?? 0, wave_gz: sizes.wave_gz ?? 0,
+    far_total: (sizes.wind_far_bin ?? 0) + (sizes.wind_far_gz ?? 0) + (sizes.pressure_far_bin ?? 0) + (sizes.pressure_far_gz ?? 0), wind_far_gz: sizes.wind_far_gz ?? 0, pressure_far_gz: sizes.pressure_far_gz ?? 0,
     adim_count: nSteps, adim_gz_total: adimTotal, adim_gz_max: Math.max(...sizes.adim_gz),
     blok_count: NBI * NBJ, blok_gz_total: bt, blok_gz_max: bm,
   };
-  summary.total = summary.wind_bin + summary.wind_gz + summary.pressure_bin + summary.pressure_gz + summary.wave_bin + summary.wave_gz + adimTotal + bt;
+  summary.total = summary.wind_bin + summary.wind_gz + summary.pressure_bin + summary.pressure_gz + summary.wave_bin + summary.wave_gz + summary.far_total + adimTotal + bt;
   const manifest = {
     format: 'RHG1', format_version: 2, status: 'yeni', source: 'NOAA/NCEP GFS', attribution: ATTRIBUTION, license: 'Kamu malı (NOAA)',
     model: 'NOAA GFS 1°', wave_model: withWave ? 'GFS-Wave 0,25° → 1°' : null,
     run_time: runIso, generated_at: new Date().toISOString(), grid: { ...G, nlat: NLAT, nlon: NLON, npts: NP, sea_points: ns },
     step_hours: STEP_H, steps: nSteps, horizon_hours: (nSteps - 1) * STEP_H, times,
+    ...(far && { far: { step_hours: FAR_H, steps: FAR.length, first: far.times[0], last: far.times.at(-1) } }),
     vars: {
       ws: 'rüzgâr hızı 10 m (kn)', wd: 'rüzgârın geldiği yön (°)', wg: 'ani rüzgâr (kn)', ta: 'sıcaklık 2 m (°C)',
       pm: 'deniz seviyesi basıncı (hPa; yalnız gfs_basinc.bin)',
@@ -375,14 +420,14 @@ async function produce(outDir, nSteps, forcedCycle) {
   const kb = (n) => `${(n / 1024).toFixed(0)} KB`;
   log(`tamam: ${((Date.now() - t0) / 1000).toFixed(0)} sn, ${requests} istek, ${(bytesIn / 1048576).toFixed(1)} MB indirildi, deniz noktası ${ns}`);
   log(`  rüzgâr ${kb(summary.wind_bin)} (gz ${kb(summary.wind_gz)}) · basınç ${kb(summary.pressure_bin)} (gz ${kb(summary.pressure_gz)}) · dalga ${kb(summary.wave_bin)} (gz ${kb(summary.wave_gz)})`);
-  log(`  adım gz: en büyük ${kb(summary.adim_gz_max)}, toplam ${kb(adimTotal)} · blok gz: ${NBI * NBJ} dosya, en büyük ${kb(bm)}, toplam ${kb(bt)}`);
+  log(`  adım gz: en büyük ${kb(summary.adim_gz_max)}, toplam ${kb(adimTotal)} · blok gz: ${NBI * NBJ} dosya, en büyük ${kb(bm)}, toplam ${kb(bt)} · uzak günler gz: rüzgâr ${kb(summary.wind_far_gz)}, basınç ${kb(summary.pressure_far_gz)}`);
   log(`  yayın toplamı ${(summary.total / 1048576).toFixed(1)} MB`);
   return manifest;
 }
 
 // ---- Önceki yayını kopyalama ----
 export function listFiles(m) {
-  const f = m.files, out = [f.wind, f.wind_bin, f.pressure, f.pressure_bin, f.wave, f.wave_bin].filter(Boolean);
+  const f = m.files, out = [f.wind, f.wind_bin, f.pressure, f.pressure_bin, f.wind_far, f.wind_far_bin, f.pressure_far, f.pressure_far_bin, f.wave, f.wave_bin].filter(Boolean);
   for (let s = 0; s < m.steps; s++) out.push(f.adim.replace('{i3}', f3(s)));
   for (let bi = 0; bi < f.blok_nbi; bi++) for (let bj = 0; bj < f.blok_nbj; bj++) out.push(f.blok.replace('{bi}', bi).replace('{bj}', bj));
   return out;

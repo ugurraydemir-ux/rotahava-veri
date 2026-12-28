@@ -33,7 +33,8 @@ import { encodeRhg1, readRhg1, NODATA } from './rhg1.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const ATTRIBUTION = 'Open-Meteo.com (CC BY 4.0) · ECMWF, DWD, NOAA, Météo-France';
 export const FORMAT_VERSION = 2;
-const STEP_H = 3, STEPS = 40; // 5 gün, 3 saatlik
+const STEP_H = 3, STEPS = 80; // 10 gün, 3 saatlik (modelin ufku kısaysa orada kesilir)
+const KIYI_STEPS = 40; // kıyı ayrıntısı ilk 5 gün: sonrasında 0,1° ayrıntı anlamlı değil, dosya küçük kalsın
 const NET_TRIES = 3; // ağ hatası / 5xx: en çok 3 deneme, üstel geri çekilme (30 sn, 60 sn)
 const FETCH_TIMEOUT_MS = 180e3;
 
@@ -444,22 +445,23 @@ export async function run(opts, env = process.env, deps = {}) {
     const K = loadPoints(opts.kiyiFile, 0);
     const list = KIYI_MODELS.map((id) => MODELS.find((m) => m.id === id)).filter((m) => done.get(m.id)?.status === 'yeni');
     if (!list.length) return;
-    const time = { timeformat: 'unixtime', timezone: 'GMT', end_hour: iso(tLast) };
+    const kt = times.slice(0, KIYI_STEPS);
+    const time = { timeformat: 'unixtime', timezone: 'GMT', end_hour: iso(kt.at(-1)) };
     const ma = await fetchAll(ctx, cfg.maUrl, K.sea.map(K.latlon), { hourly: SEA.map((s) => s[1]).join(','), start_hour: iso(times[0]), ...time }, 'kıyı marine');
     const fc = await fetchAll(ctx, cfg.fcUrl, K.pts.map(K.latlon), {
       hourly: ATM.map((a) => a[1]).join(','), models: list.map((m) => m.api).join(','), wind_speed_unit: 'kn', cell_selection: 'sea',
       start_hour: iso(times[0] - 2 * 3600), ...time }, 'kıyı rüzgâr');
     const seaBlocks = SEA.map(([, src, scale]) => {
-      const a = new Int16Array(STEPS * K.sea.length).fill(NODATA);
-      ma.forEach((r, q) => steps(r, src, times, false).forEach((x, s) => { if (x != null) a[s * K.sea.length + q] = q16(x * scale); }));
+      const a = new Int16Array(kt.length * K.sea.length).fill(NODATA);
+      ma.forEach((r, q) => steps(r, src, kt, false).forEach((x, s) => { if (x != null) a[s * K.sea.length + q] = q16(x * scale); }));
       return a;
     });
     const str = (a) => { const m = new Uint8Array(K.np); for (const k of a) m[k] = 1; return Array.from(m).join(''); };
     for (const m of list) {
-      const d = done.get(m.id), nt = d.entry.steps;
+      const d = done.get(m.id), nt = Math.min(d.entry.steps, kt.length);
       const blocks = ATM.map(([key, src, scale]) => {
         const a = new Int16Array(nt * K.np).fill(NODATA), name = list.length > 1 ? `${src}_${m.api}` : src;
-        fc.forEach((r, q) => steps(r, name, times, key === 'pr').forEach((x, s) => { if (s < nt && x != null) a[s * K.np + K.pts[q]] = q16(x * scale); }));
+        fc.forEach((r, q) => steps(r, name, kt, key === 'pr').forEach((x, s) => { if (s < nt && x != null) a[s * K.np + K.pts[q]] = q16(x * scale); }));
         return a;
       });
       const dolu = K.pts.filter((k) => blocks[0][k] !== NODATA).length;

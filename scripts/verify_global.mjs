@@ -80,6 +80,23 @@ if (f.pressure_bin) {
     if (!fs.existsSync(gzp) || !zlib.gunzipSync(fs.readFileSync(gzp)).equals(fs.readFileSync(path.join(dir, f.pressure_bin)))) fail('basınç .gz içeriği .bin ile aynı değil');
   }
 } else warns.push('basınç dosyası yok');
+// Uzak günler (isteğe bağlı): ilk dosyanın bitişiyle çakışır, 6 saatlik; çakışan saatte aynı değerler.
+if (f.wind_far_bin) {
+  const U = rhg(f.wind_far_bin, { min: 20 * 3 * NLAT * NLON * 2 }), UP = rhg(f.pressure_far_bin, { min: 20 * NLAT * NLON * 2 });
+  for (const [n, r] of [['uzak rüzgâr', U], ['uzak basınç', UP]]) {
+    if (!r) continue;
+    ranges(n, r);
+    if (r.h.stepHours !== 6 || r.h.times.some((t, i) => i && t - r.h.times[i - 1] !== 21600)) fail(`${n}: adım 6 saat değil`);
+    if (r.h.times[0] > m.times.at(-1)) fail(`${n}: ilk dosyayla arada boşluk var`);
+  }
+  const s = U ? m.times.indexOf(U.h.times[0]) : -1;
+  if (U && W && s >= 0) for (const k of [0, 5000, 33333, 57239]) if (W.vars.ws[s * W.np + k] !== U.vars.ws[k]) { fail('uzak rüzgâr çakışan saatte farklı'); break; }
+  for (const [gzn, bin] of [[f.wind_far, f.wind_far_bin], [f.pressure_far, f.pressure_far_bin]]) {
+    const p = path.join(dir, gzn);
+    if (!fs.existsSync(p) || !zlib.gunzipSync(fs.readFileSync(p)).equals(fs.readFileSync(path.join(dir, bin)))) fail(`${gzn} içeriği .bin ile aynı değil`);
+  }
+  console.log(`uzak günler: ${U?.h.nt} adım × 6 sa`);
+} else warns.push('uzak günler yok');
 // Dalga (isteğe bağlı)
 let ns = 0;
 if (f.wave_bin) {

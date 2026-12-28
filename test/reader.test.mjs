@@ -52,7 +52,7 @@ test('sahte tam çalıştırma: sıra, 4 model "yeni", ICON ufku kesilir, azalt�
     const r = readRhg1(b);
     assert.equal(r.h.v, 1);
     assert.equal(r.h.stepHours, 3);
-    assert.equal(r.h.nt, id === 'icon' ? 39 : 40);
+    assert.equal(r.h.nt, id === 'icon' ? 39 : 80);
     assert.equal(e.horizon_hours, (r.h.nt - 1) * 3);
     assert.equal(r.h.times[1] - r.h.times[0], 3 * 3600);
     assert.equal(r.h.model.id, id);
@@ -111,7 +111,7 @@ test('kıyı ızgarası: 0,1°, iki model tek istekte, ağırlık alanı; hata y
   for (const id of ['ecmwf', 'icon']) {
     const g = readRhg1(fs.readFileSync(path.join(out, 'latest', man.models[id].kiyi.file)));
     assert.equal(g.h.grid.step, 0.1);
-    assert.equal(g.h.nt, man.models[id].steps);
+    assert.equal(g.h.nt, Math.min(man.models[id].steps, 40)); // kıyı ayrıntısı ilk 5 gün
     assert.equal(g.h.agirlik.length, g.np);
     const k = K.pmask.indexOf('1');
     assert.ok(Number.isFinite(g.vars.ws[k]));
