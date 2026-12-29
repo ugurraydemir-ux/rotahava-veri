@@ -50,7 +50,7 @@ async function hataSayisi(env, bas) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const env = process.env;
   const simdi = new Date();
-  const elle = env.GITHUB_EVENT_NAME === 'workflow_dispatch';
+  const elle = env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.OTOMATIK !== 'true';
   const uretim = elle ? null : await manifestTarihi(env.MANIFEST_URL);
   const hata = elle || !env.GH_TOKEN ? 0 : await hataSayisi(env, esik(simdi));
   const k = karar({ simdi, uretim, hata, elle });

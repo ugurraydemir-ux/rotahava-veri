@@ -13,6 +13,11 @@ on:
         description: 'Deneme: yalnız N nokta çek (boş = tam çalıştırma). Deneme sonucu YAYINLANMAZ.'
         required: false
         default: ''
+      otomatik:
+        description: 'Yedek zamanlayıcı başlatır: veri güncelse indirme atlanır.'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write   # veri-gunlugu dalına manifest işlemek (60 gün hareketsizlik koruması)
@@ -40,6 +45,7 @@ jobs:
         id: karar
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OTOMATIK: ${{ inputs.otomatik }}
           MANIFEST_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/latest/manifest.json
         run: node scripts/taze.mjs
 
