@@ -157,6 +157,9 @@ Anahtar yalnız POST gövdesinde gider, günlüğe yazılmaz.
 
 ## 60 gün hareketsizlik
 
+GitHub zamanlanmış işleri 6–10 saat geç başlatabilir. Bu yüzden "Veri güncelle" saat başı tetiklenir; `scripts/taze.mjs` son
+06:00 UTC'den sonra üretilmiş veri yayındaysa işi atlar (indirme günde bir kez). Aynı gün 3 deneme başarısız olursa durur.
+
 GitHub, 60 gün boyunca hiç hareket olmayan herkese açık depolarda zamanlanmış iş akışlarını kapatır. Önlemler:
 
 - Her başarılı yayından sonra `manifest.json` **`veri-gunlugu`** dalına işlenir (depo hareketi + geçmiş kaydı).

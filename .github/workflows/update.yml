@@ -4,8 +4,9 @@ name: Veri güncelle
 
 on:
   schedule:
-    # 06:30 UTC. Sıra: marine → ECMWF → ICON-EU → GFS (bkz. scripts/build.mjs).
-    - cron: '30 6 * * *'
+    # Saat başı kontrol: GitHub zamanlanmış işleri 6–10 saat geciktirebiliyor. İndirme günde bir kez olur:
+    # 'taze' işi, son 06:00 UTC'den sonra üretilmiş veri yayındaysa gerisini atlar (bkz. scripts/taze.mjs).
+    - cron: '23 * * * *'
   workflow_dispatch:
     inputs:
       points:
@@ -25,7 +26,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  taze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      gerek: ${{ steps.karar.outputs.gerek }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+      - name: Veri güncel mi
+        id: karar
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MANIFEST_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/latest/manifest.json
+        run: node scripts/taze.mjs
+
   build:
+    needs: taze
+    if: needs.taze.outputs.gerek == 'true'
     runs-on: ubuntu-latest
     # Tam çalıştırma ~70 dk (saatlik sınır beklemesi dahil). Betik 165. dakikada yeni istek atmayı bırakır,
     # bitenleri yayınlar (kalanlar önceki yayından). GitHub iş sınırı 6 sa (360 dk).
@@ -40,7 +60,7 @@ jobs:
           node-version: 20
 
       - name: Çevrimdışı testler (sahte veri, API çağrısı yok)
-        run: node --test test/reader.test.mjs
+        run: node --test test/reader.test.mjs test/taze.test.mjs
 
       - name: Çalıştırma kipi
         id: mode
